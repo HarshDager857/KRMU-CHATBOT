@@ -1,0 +1,1159 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated platform user account and RBAC role assignment (applicant, student, moderator, staff, admin).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["applicant", "student", "moderator", "staff", "admin"]
+        },
+        "ageVerified18Plus": {
+          "type": "boolean"
+        },
+        "consentAccepted": {
+          "type": "boolean"
+        },
+        "portalUnlocked": {
+          "type": "boolean"
+        },
+        "enrolledRollNumber": {
+          "type": "string"
+        },
+        "portalUnlockedAtIso": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "ageVerified18Plus", "consentAccepted", "createdAt", "updatedAt"]
+    },
+    "Escalation": {
+      "title": "Escalation",
+      "description": "Helpdesk callback and admissions support request stored in Firestore and forwarded to Google Sheet.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 16
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "programme": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "situation": {
+          "type": "string",
+          "maxLength": 260
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Contacted", "Resolved"]
+        },
+        "webhookSent": {
+          "type": "boolean"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "phone", "email", "programme", "query", "status", "webhookSent", "createdAtIso", "createdAt", "updatedAt"]
+    },
+    "StudentProfileDoc": {
+      "title": "StudentProfileDoc",
+      "description": "Signed-in student's academic profile for personalised guidance and eligibility matching.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "profile": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "profile", "createdAt", "updatedAt"]
+    },
+    "UserTrackerDoc": {
+      "title": "UserTrackerDoc",
+      "description": "Signed-in student's saved admission document checklist/stage tracker and onboarding checklist.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "admissionTracker": {
+          "type": "object"
+        },
+        "onboardingChecklist": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "createdAt", "updatedAt"]
+    },
+    "AssessmentResult": {
+      "title": "AssessmentResult",
+      "description": "Career-Fit Assessment (Beta) responses, consented insights summary, and matched programme clusters for signed-in users.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "firstName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ageGroup": {
+          "type": "string",
+          "enum": ["18_or_older", "under_18_with_guardian"]
+        },
+        "shareConsent": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "string",
+          "enum": ["UG", "PG"]
+        },
+        "interestTrack": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "topClusters": {
+          "type": "array"
+        },
+        "recommendedProgrammeIds": {
+          "type": "array"
+        },
+        "topProgrammeNames": {
+          "type": "array"
+        },
+        "topMatchPercentages": {
+          "type": "array"
+        },
+        "aptitudeSummary": {
+          "type": "array"
+        },
+        "workStyleSummary": {
+          "type": "array"
+        },
+        "interestSummary": {
+          "type": "array"
+        },
+        "futurePlan": {
+          "type": "object"
+        },
+        "answers": {
+          "type": "object"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "firstName", "ageGroup", "shareConsent", "level", "interestTrack", "topClusters", "recommendedProgrammeIds", "answers", "createdAt"]
+    },
+    "AssessmentDraft": {
+      "title": "AssessmentDraft",
+      "description": "In-progress Career-Fit Assessment state for signed-in users so they can pause and resume.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["consent_basics", "academic", "aptitude", "work_style", "interests", "future_plan"]
+        },
+        "firstName": { "type": "string", "maxLength": 80 },
+        "ageGroup": { "type": "string", "enum": ["18_or_older", "under_18_with_guardian"] },
+        "storageConsent": { "type": "boolean" },
+        "shareConsent": { "type": "boolean" },
+        "level": { "type": "string", "enum": ["UG", "PG"] },
+        "academicInput": { "type": "object" },
+        "aptIndex": { "type": "number" },
+        "sjtIndex": { "type": "number" },
+        "interestIndex": { "type": "number" },
+        "aptitudeAnswers": { "type": "object" },
+        "sjtAnswers": { "type": "object" },
+        "interestAnswers": { "type": "object" },
+        "preferenceAnswers": { "type": "object" },
+        "futurePlan": { "type": "object" },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "stage", "firstName", "ageGroup", "storageConsent", "shareConsent", "level", "updatedAtIso", "updatedAt"]
+    },
+    "ParentShare": {
+      "title": "ParentShare",
+      "description": "Expiring 24-character revocable parent report link showing only first name, scores, and top recommendations.",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string", "pattern": "^[a-zA-Z0-9]{24}$" },
+        "ownerUserId": { "type": "string", "maxLength": 128 },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "level": { "type": "string", "enum": ["UG", "PG"] },
+        "aptitudeByArea": { "type": "array" },
+        "interestProfile": { "type": "array" },
+        "workStyleIndicators": { "type": "array" },
+        "topRecommendations": { "type": "array" },
+        "revoked": { "type": "boolean" },
+        "revokeProof": { "type": "string", "maxLength": 64 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "expiresAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shareId", "firstName", "level", "aptitudeByArea", "interestProfile", "workStyleIndicators", "topRecommendations", "revoked", "createdAtIso", "expiresAtIso", "createdAt", "expiresAt"]
+    },
+    "ParentShareControl": {
+      "title": "ParentShareControl",
+      "description": "Write-once revocation secret check record for guest parent share links (unreadable by clients).",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string", "pattern": "^[a-zA-Z0-9]{24}$" },
+        "revokeKey": { "type": "string", "minLength": 32, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shareId", "revokeKey", "createdAt"]
+    },
+    "ConsentRecord": {
+      "title": "ConsentRecord",
+      "description": "Versioned user consent record capturing purpose, age attestation, and timestamp.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "purpose": {
+          "type": "string",
+          "enum": ["platform_account", "career_assessment", "escalation_callback", "document_check"]
+        },
+        "ageAttestation": {
+          "type": "string",
+          "enum": ["18_or_older", "under_18_with_guardian"]
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "purpose", "ageAttestation", "accepted", "version", "createdAt"]
+    },
+    "AnalyticsEvent": {
+      "title": "AnalyticsEvent",
+      "description": "Privacy-safe, non-PII platform usage telemetry event.",
+      "type": "object",
+      "properties": {
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "module_opened",
+            "assessment_started",
+            "assessment_completed",
+            "escalation_created",
+            "thumbs_up",
+            "thumbs_down",
+            "answer_not_available"
+          ]
+        },
+        "module": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["eventType", "createdAt"]
+    },
+    "RosterLookup": {
+      "title": "RosterLookup",
+      "description": "Zero-PII roll number existence index for verifying student roll numbers during login without exposing student names or emails.",
+      "type": "object",
+      "properties": {
+        "rollNumber": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isDemo": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["rollNumber", "isDemo", "updatedAt"]
+    },
+    "RosterEntry": {
+      "title": "RosterEntry",
+      "description": "Student roster entry seeded for DEMO-001..DEMO-003 or uploaded via Staff CSV (roll number, name, programme, batch).",
+      "type": "object",
+      "properties": {
+        "rollNumber": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "programme": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "batch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "isDemo": {
+          "type": "boolean"
+        },
+        "linkedUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "linkedEmail": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "linkedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["rollNumber", "name", "programme", "batch", "isDemo", "createdAt", "updatedAt"]
+    },
+    "StudentLink": {
+      "title": "StudentLink",
+      "description": "Verified link between a signed-in Google account UID and a student roll number, written only after OTP verification.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rollNumber": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isDemo": {
+          "type": "boolean"
+        },
+        "verifiedAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "rollNumber", "isDemo", "verifiedAtIso", "createdAt", "updatedAt"]
+    },
+    "StudentRecord": {
+      "title": "StudentRecord",
+      "description": "Student dashboard academic record (profile, attendance, timetable, courses, results, fees, notices) readable only by the linked student or staff/admin.",
+      "type": "object",
+      "properties": {
+        "rollNumber": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "programme": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "batch": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "semester": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "isDemo": { "type": "boolean" },
+        "attendanceSummary": { "type": "array" },
+        "monthlyAttendance": { "type": "array" },
+        "timetable": { "type": "array" },
+        "courses": { "type": "array" },
+        "examSchedule": { "type": "array" },
+        "results": { "type": "array" },
+        "fees": { "type": "object" },
+        "notices": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "rollNumber",
+        "name",
+        "programme",
+        "batch",
+        "semester",
+        "isDemo",
+        "attendanceSummary",
+        "monthlyAttendance",
+        "timetable",
+        "courses",
+        "examSchedule",
+        "results",
+        "fees",
+        "notices",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentServiceTicket": {
+      "title": "StudentServiceTicket",
+      "description": "Student certificate request or grievance ticket created from the Services tab with a reference number and status.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referenceNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rollNumber": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["certificate", "grievance"]
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Submitted", "In Review", "Resolved"]
+        },
+        "isDemo": {
+          "type": "boolean"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "referenceNumber",
+        "userId",
+        "rollNumber",
+        "type",
+        "category",
+        "subject",
+        "description",
+        "status",
+        "isDemo",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityProfile": {
+      "title": "CommunityProfile",
+      "description": "Verified campus community profile (18+, text & links only, private-by-default section visibility, no relationship status or image uploads).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rollNumber": { "type": "string", "maxLength": 64 },
+        "accountType": { "type": "string", "enum": ["student", "senior", "faculty", "club"] },
+        "realName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "programme": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "year": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "interests": { "type": "array" },
+        "skills": { "type": "array" },
+        "achievements": { "type": "array" },
+        "openToCollaborate": { "type": "boolean" },
+        "contactHidden": { "type": "boolean" },
+        "contactNote": { "type": "string", "maxLength": 140 },
+        "sectionVisibility": { "type": "object" },
+        "notificationSettings": { "type": "object" },
+        "mutedUserIds": { "type": "array" },
+        "followersCount": { "type": "number" },
+        "followingCount": { "type": "number" },
+        "age18PlusVerified": { "type": "boolean" },
+        "guidelinesAccepted": { "type": "boolean" },
+        "guidelinesAcceptedAtIso": { "type": "string", "maxLength": 40 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "accountType",
+        "realName",
+        "programme",
+        "year",
+        "bio",
+        "interests",
+        "skills",
+        "achievements",
+        "openToCollaborate",
+        "contactHidden",
+        "sectionVisibility",
+        "notificationSettings",
+        "mutedUserIds",
+        "followersCount",
+        "followingCount",
+        "age18PlusVerified",
+        "guidelinesAccepted",
+        "isDemo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityGroup": {
+      "title": "CommunityGroup",
+      "description": "Campus community group by course, hobby, club, hostel, or project (public, private, or invite-only) with rules text.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["course", "hobby", "club", "hostel", "project"] },
+        "visibility": { "type": "string", "enum": ["public", "private", "invite_only"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "rulesText": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memberCount": { "type": "number" },
+        "isDemo": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "visibility", "description", "rulesText", "creatorUid", "creatorName", "memberCount", "isDemo", "createdAtIso", "createdAt", "updatedAt"]
+    },
+    "CommunityMembership": {
+      "title": "CommunityMembership",
+      "description": "Group membership and role assignment (admin or member) with status (active, invited, pending).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "status": { "type": "string", "enum": ["active", "invited", "pending"] },
+        "invitedByUid": { "type": "string", "maxLength": 128 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "userId", "userName", "role", "status", "isDemo", "createdAt", "updatedAt"]
+    },
+    "CommunityFollow": {
+      "title": "CommunityFollow",
+      "description": "Directional follow edge between a verified student and another student, senior, faculty, or club account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetProfileId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetAccountType": { "type": "string", "enum": ["student", "senior", "faculty", "club"] },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "followerUid", "targetProfileId", "targetAccountType", "isDemo", "createdAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Text and link campus community post (discussion, link, find_teammates, or achievement) with optional faculty verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorAccountType": { "type": "string", "enum": ["student", "senior", "faculty", "club"] },
+        "postType": { "type": "string", "enum": ["discussion", "link", "find_teammates", "achievement"] },
+        "topicId": { "type": "string", "enum": ["academics", "placements", "tech", "careers", "campus-life", "well-being"] },
+        "visibilityScope": { "type": "string", "enum": ["campus", "group"] },
+        "groupId": { "type": "string", "maxLength": 128 },
+        "groupName": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "linkUrl": { "type": "string", "maxLength": 500 },
+        "teammateKind": { "type": "string", "enum": ["", "project", "hackathon", "study_group"] },
+        "rolesNeeded": { "type": "string", "maxLength": 200 },
+        "achievementCategory": { "type": "string", "enum": ["", "certificate", "project"] },
+        "facultyVerified": { "type": "boolean" },
+        "verifiedByFacultyUid": { "type": "string", "maxLength": 128 },
+        "verifiedByFacultyName": { "type": "string", "maxLength": 120 },
+        "sharedFromPostId": { "type": "string", "maxLength": 128 },
+        "sharedPreview": { "type": "string", "maxLength": 300 },
+        "likesCount": { "type": "number" },
+        "commentsCount": { "type": "number" },
+        "sharesCount": { "type": "number" },
+        "removed": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "authorUid", "authorName", "authorAccountType", "postType", "topicId",
+        "visibilityScope", "title", "body", "linkUrl", "facultyVerified",
+        "likesCount", "commentsCount", "sharesCount", "removed", "isDemo",
+        "createdAtIso", "createdAt", "updatedAt"
+      ]
+    },
+    "CommunityComment": {
+      "title": "CommunityComment",
+      "description": "Text and optional link comment on a Campus Community post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorAccountType": { "type": "string", "enum": ["student", "senior", "faculty", "club"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "linkUrl": { "type": "string", "maxLength": 500 },
+        "removed": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "authorUid", "authorName", "authorAccountType", "body", "linkUrl", "removed", "isDemo", "createdAtIso", "createdAt"]
+    },
+    "CommunityLike": {
+      "title": "CommunityLike",
+      "description": "Like record linking a verified user and a community post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "userId", "isDemo", "createdAt"]
+    },
+    "CommunityTopic": {
+      "title": "CommunityTopic",
+      "description": "Curated Campus Community topic thread metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["academics", "placements", "tech", "careers", "campus-life", "well-being"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "description", "active", "updatedAt"]
+    },
+    "CommunityNotification": {
+      "title": "CommunityNotification",
+      "description": "In-app Campus Community notification for likes, replies, follows, group invites, and faculty verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["like", "comment", "follow", "group_invite", "faculty_verify"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "read": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "actorUid", "actorName", "type", "targetId", "message", "read", "createdAtIso", "createdAt", "updatedAt"]
+    },
+    "CommunityBlock": {
+      "title": "CommunityBlock",
+      "description": "User block edge preventing both sides from viewing or interacting with each other.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockedProfileId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockedName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "blockerUid", "blockedProfileId", "blockedName", "createdAtIso", "createdAt"]
+    },
+    "CommunityReport": {
+      "title": "CommunityReport",
+      "description": "User-submitted safety report targeting a post, comment, or profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["post", "comment", "profile"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetAuthorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "enum": ["harassment", "hate_speech", "bullying", "explicit_content", "spam", "private_info_doxxing", "impersonation", "other"] },
+        "details": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["Open", "Resolved", "Dismissed"] },
+        "resolutionNote": { "type": "string", "maxLength": 400 },
+        "resolvedByUid": { "type": "string", "maxLength": 128 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterUid", "targetType", "targetId", "targetAuthorUid", "reason", "details", "status", "createdAtIso", "createdAt", "updatedAt"]
+    },
+    "CommunityModerationLog": {
+      "title": "CommunityModerationLog",
+      "description": "Immutable moderator/staff/admin audit log of Campus Community moderation actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "moderatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "moderatorEmail": { "type": "string", "maxLength": 254 },
+        "action": { "type": "string", "enum": ["remove_post", "remove_comment", "resolve_report", "dismiss_report", "verify_faculty_achievement", "create_faculty_club_account"] },
+        "targetType": { "type": "string", "enum": ["post", "comment", "profile", "report"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "note": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "moderatorUid", "moderatorEmail", "action", "targetType", "targetId", "note", "createdAtIso", "createdAt"]
+    },
+    "DailyStats": {
+      "title": "DailyStats",
+      "description": "Server-written aggregated privacy-safe daily usage counters (zero chat text, file content, or PII). Readable only by staff or admin.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "totals": { "type": "object" },
+        "byMode": { "type": "object" },
+        "byLanguage": { "type": "object" },
+        "byUnansweredTopic": { "type": "object" },
+        "byEscalationCategory": { "type": "object" },
+        "byCallbackResult": { "type": "object" },
+        "byEligibilityProgramme": { "type": "object" },
+        "byEligibilityOutcome": { "type": "object" },
+        "byEligibilityProgrammeOutcome": { "type": "object" },
+        "byMatchmakerStream": { "type": "object" },
+        "byResolverSituation": { "type": "object" },
+        "byResolverOutcome": { "type": "object" },
+        "byDocumentCheckOutcome": { "type": "object" },
+        "byTrackerType": { "type": "object" },
+        "byAssessmentSection": { "type": "object" },
+        "byAssessmentLevel": { "type": "object" },
+        "byAssessmentAbandonedStage": { "type": "object" },
+        "byRecommendedProgramme": { "type": "object" },
+        "byReportAction": { "type": "object" },
+        "byStudentLoginStage": { "type": "object" },
+        "byStudentLoginFailure": { "type": "object" },
+        "byCommunityAction": { "type": "object" },
+        "byCommunityPostType": { "type": "object" },
+        "byCommunityReportReason": { "type": "object" },
+        "byModerationAction": { "type": "object" },
+        "byDeleteDataScope": { "type": "object" }
+      },
+      "required": ["date", "updatedAtIso", "totals"]
+    },
+    "EnrollmentRecord": {
+      "title": "EnrollmentRecord",
+      "description": "Google-signed-in user's Admission Helpdesk course selection, simulated fee payment reference, and SHA-256 hashed numeric roll number code.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "selectedCourseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "selectedProgrammeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "annualFeeInr": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "paymentRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "rollNumberHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "codeSalt": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 32,
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "feeStatus": {
+          "type": "string",
+          "enum": ["simulated_paid"]
+        },
+        "issuedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "expiresAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lastSentAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "attemptsUsed": {
+          "type": "number"
+        },
+        "lockedUntilIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "resendTimestampsIso": {
+          "type": "array"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "selectedCourseId",
+        "selectedProgrammeName",
+        "annualFeeInr",
+        "paymentMode",
+        "paymentRef",
+        "rollNumberHash",
+        "codeSalt",
+        "feeStatus",
+        "issuedAtIso",
+        "expiresAtIso",
+        "lastSentAtIso",
+        "attemptsUsed",
+        "lockedUntilIso",
+        "resendTimestampsIso",
+        "verified",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User accounts with admin-controlled RBAC roles (applicant, student, moderator, staff, admin)."
+    },
+    "/escalations/{escalationId}": {
+      "schema": { "$ref": "#/entities/Escalation" },
+      "description": "Admissions and helpdesk escalation tickets. Public visitors cannot read; only staff/admin or the signed-in creator can read."
+    },
+    "/student_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/StudentProfileDoc" },
+      "description": "Private academic profile persisted only after user signs in."
+    },
+    "/trackers/{userId}": {
+      "schema": { "$ref": "#/entities/UserTrackerDoc" },
+      "description": "Private admission checklist/stage tracker and onboarding checklist persisted only after user signs in."
+    },
+    "/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/AssessmentResult" },
+      "description": "Career-Fit Assessment results persisted for signed-in users; staff can read only consented records."
+    },
+    "/assessment_drafts/{userId}": {
+      "schema": { "$ref": "#/entities/AssessmentDraft" },
+      "description": "Private Career-Fit Assessment draft progress for signed-in users."
+    },
+    "/assessment_shares/{shareId}": {
+      "schema": { "$ref": "#/entities/ParentShare" },
+      "description": "Expiring 24-character revocable parent view of Career-Fit results (first name, scores, recommendations only)."
+    },
+    "/assessment_share_controls/{shareId}": {
+      "schema": { "$ref": "#/entities/ParentShareControl" },
+      "description": "Write-once revocation secret check for guest parent share links (never readable)."
+    },
+    "/consents/{consentId}": {
+      "schema": { "$ref": "#/entities/ConsentRecord" },
+      "description": "Immutable versioned consent records with age attestation and server timestamp."
+    },
+    "/analytics_events/{eventId}": {
+      "schema": { "$ref": "#/entities/AnalyticsEvent" },
+      "description": "Privacy-safe usage events (no personal data) readable only by staff or admin."
+    },
+    "/stats_daily/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyStats" },
+      "description": "Server-aggregated privacy-safe daily counters keyed by yyyy-mm-dd. Client writes are disabled; readable only by staff or admin."
+    },
+    "/enrollments/{userId}": {
+      "schema": { "$ref": "#/entities/EnrollmentRecord" },
+      "description": "Course selection, simulated fee status, and SHA-256 numeric unlock code hash per verified Google user."
+    },
+    "/roster_lookup/{rollNumber}": {
+      "schema": { "$ref": "#/entities/RosterLookup" },
+      "description": "Zero-PII roll number existence index for verifying student roll numbers."
+    },
+    "/roster/{rollNumber}": {
+      "schema": { "$ref": "#/entities/RosterEntry" },
+      "description": "Student roster (numeric enrolled roll numbers plus Staff CSV uploads); readable only by linked student or staff/admin."
+    },
+    "/student_links/{userId}": {
+      "schema": { "$ref": "#/entities/StudentLink" },
+      "description": "Verified mapping from Google auth UID to numeric student roll number, written only after numeric code verification."
+    },
+    "/student_records/{rollNumber}": {
+      "schema": { "$ref": "#/entities/StudentRecord" },
+      "description": "Student dashboard academic records readable only by the verified linked student or staff/admin."
+    },
+    "/student_service_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/StudentServiceTicket" },
+      "description": "Certificate requests and grievances submitted from the Student Dashboard Services tab."
+    },
+    "/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/CommunityProfile" },
+      "description": "Verified student, faculty, and club profiles for Campus Community (18+, text & links only)."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/CommunityGroup" },
+      "description": "Course, hobby, club, hostel, and project groups with public, private, or invite-only visibility."
+    },
+    "/memberships/{membershipId}": {
+      "schema": { "$ref": "#/entities/CommunityMembership" },
+      "description": "Group membership documents keyed by groupId__userId with admin/member roles."
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/CommunityFollow" },
+      "description": "Follow relationships between verified students and peers, seniors, faculty, or clubs."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Campus Community text, link, find-teammates, and achievement posts."
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/CommunityComment" },
+      "description": "Comments (text and links only) on Campus Community posts."
+    },
+    "/likes/{likeId}": {
+      "schema": { "$ref": "#/entities/CommunityLike" },
+      "description": "Post likes keyed by postId__userId."
+    },
+    "/topics/{topicId}": {
+      "schema": { "$ref": "#/entities/CommunityTopic" },
+      "description": "Official Campus Community topic threads (Academics, Placements, Tech, Careers, Campus life, Well-being)."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/CommunityNotification" },
+      "description": "Private in-app notifications for likes, replies, follows, group invites, and faculty verification."
+    },
+    "/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/CommunityBlock" },
+      "description": "Directional user block records preventing blocked pairs from viewing or interacting."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/CommunityReport" },
+      "description": "Abuse/safety reports for posts, comments, or profiles readable only by moderators/staff/admin or reporter."
+    },
+    "/moderation_log/{logId}": {
+      "schema": { "$ref": "#/entities/CommunityModerationLog" },
+      "description": "Immutable audit log of moderator, staff, and admin enforcement actions."
+    }
+  }
+}

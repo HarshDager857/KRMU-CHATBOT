@@ -1,0 +1,6 @@
+{
+  "name": "KRMU Helpdesk",
+  "description": "AI-powered college and student helpdesk for K.R. Mangalam University (KRMU), Sohna Road, Gurugram, Haryana.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
