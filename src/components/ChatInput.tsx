@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Send, Volume2, VolumeX } from 'lucide-react';
 import type { UiCopy } from '../i18n/translations';
-import type { VoiceLang } from '../types/chat';
+import type { JourneyMode, VoiceLang } from '../types/chat';
 import {
   VoiceStateIcon,
   VoiceStateIndicator,
@@ -19,6 +19,7 @@ interface ChatInputProps {
   onToggleAutoSpeak: () => void;
   speechRecognitionSupported: boolean;
   speechSynthesisSupported: boolean;
+  journeyMode: JourneyMode;
   uiCopy: UiCopy;
 }
 
@@ -72,6 +73,7 @@ export function ChatInput({
   onToggleAutoSpeak,
   speechRecognitionSupported,
   speechSynthesisSupported,
+  journeyMode,
   uiCopy,
 }: ChatInputProps) {
   const [text, setText] = useState('');
@@ -79,6 +81,11 @@ export function ChatInput({
   const [inputNotice, setInputNotice] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
+  const modePlaceholder =
+    journeyMode === 'new_student'
+      ? uiCopy.journey.newStudentInputPlaceholder
+      : uiCopy.journey.admissionInputPlaceholder;
 
   // Auto-resize textarea from 48px minimum up to 4 lines (~112px) with no scrollbar arrows below 4 lines
   useEffect(() => {
@@ -189,6 +196,11 @@ export function ChatInput({
           ? 'bg-krmu-gold/25 text-krmu-navy dark:text-amber-300'
           : 'text-slate-600 hover:bg-slate-200/70 hover:text-krmu-navy dark:text-slate-300 dark:hover:bg-slate-700';
 
+  const isNewStudent = journeyMode === 'new_student';
+  const inputBoxFocusClass = isNewStudent
+    ? 'focus-within:border-teal-600/70 focus-within:ring-teal-500/15 dark:focus-within:border-teal-400'
+    : 'focus-within:border-krmu-navy/60 focus-within:ring-krmu-navy/10 dark:focus-within:border-krmu-gold';
+
   return (
     <div className="shrink-0 border-t border-slate-200/75 bg-white/95 backdrop-blur-md px-4 pt-3 pb-3 sm:px-10 sm:pt-3.5 sm:pb-4 lg:px-16 dark:border-slate-800/80 dark:bg-slate-900/95">
       <div className="mx-auto max-w-[760px]">
@@ -213,7 +225,7 @@ export function ChatInput({
           </p>
         )}
 
-        <div className="flex flex-col sm:flex-row sm:items-end gap-1.5 sm:gap-2 rounded-2xl border border-slate-200/85 bg-slate-50/75 p-2 shadow-2xs transition-colors focus-within:border-krmu-navy/60 focus-within:bg-white focus-within:ring-2 focus-within:ring-krmu-navy/10 dark:border-slate-700/80 dark:bg-slate-800/75 dark:focus-within:border-krmu-gold dark:focus-within:bg-slate-800">
+        <div className={`flex flex-col sm:flex-row sm:items-end gap-1.5 sm:gap-2 rounded-2xl border border-slate-200/85 bg-slate-50/75 p-2 shadow-2xs transition-colors focus-within:bg-white focus-within:ring-2 dark:border-slate-700/80 dark:bg-slate-800/75 dark:focus-within:bg-slate-800 ${inputBoxFocusClass}`}>
           {/* Desktop EN/HI language toggle + Mic button */}
           <div className="hidden sm:flex items-center gap-1.5 pb-0.5 pl-0.5 shrink-0">
             <button
@@ -252,7 +264,7 @@ export function ChatInput({
           </div>
 
           <label htmlFor="krmu-chat-input" className="sr-only">
-            {uiCopy.inputPlaceholder}
+            {modePlaceholder}
           </label>
           <textarea
             id="krmu-chat-input"
@@ -264,9 +276,7 @@ export function ChatInput({
               if (inputNotice) setInputNotice('');
             }}
             onKeyDown={handleKeyDown}
-            placeholder={
-              isListening ? uiCopy.listeningPlaceholder : uiCopy.inputPlaceholder
-            }
+            placeholder={isListening ? uiCopy.listeningPlaceholder : modePlaceholder}
             className="min-h-[44px] max-h-[112px] w-full sm:flex-1 resize-none bg-transparent px-2.5 py-2 text-base leading-[1.6] text-slate-900 placeholder:text-slate-500 focus:outline-none dark:text-white dark:placeholder:text-slate-400"
           />
 

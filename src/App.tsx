@@ -10,7 +10,7 @@ import {
   signOut,
 } from 'firebase/auth';
 import { BolnaWebCall, type CallError, type CallState, type Session } from '@bolna/web-call';
-import { AlertTriangle, CheckCircle2, GraduationCap, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, GraduationCap, Trash2, X } from 'lucide-react';
 import { AcademicLifeModal } from './components/AcademicLifeModal';
 import { AdmissionChecklistTrackerModal } from './components/AdmissionChecklistTrackerModal';
 import {
@@ -32,6 +32,7 @@ import { GuidedTourModal } from './components/GuidedTourModal';
 import { Header } from './components/Header';
 import { HomeScreen } from './components/HomeScreen';
 import { MessageBubble } from './components/MessageBubble';
+import { ModeSwitchConfirmModal } from './components/ModeSwitchConfirmModal';
 import { NewStudentOnboardingModal } from './components/NewStudentOnboardingModal';
 import { PlatformHubScreen } from './components/PlatformHubScreen';
 import { ProgrammeFinderModal } from './components/ProgrammeFinderModal';
@@ -58,6 +59,8 @@ import {
 } from './data/admissionChecklistTracker';
 import {
   createDefaultOnboardingState,
+  loadNewStudentOnboardingState,
+  NEW_STUDENT_ONBOARDING_STEPS,
   type NewStudentOnboardingState,
 } from './data/newStudentOnboarding';
 import {
@@ -188,6 +191,30 @@ function createWelcomeMessage(
   };
 }
 
+function detectChipTargetMode(text: string, copy: UiCopy): JourneyMode | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (
+    trimmed === 'Admission Counsellor' ||
+    trimmed === 'Smart Eligibility Checker' ||
+    trimmed === 'Open Eligibility Checker' ||
+    trimmed === 'Compare programmes' ||
+    trimmed === 'Resend my roll number'
+  ) {
+    return 'admission';
+  }
+  if (copy.admissionTopics.some((t) => t.label === trimmed || t.question === trimmed)) {
+    return 'admission';
+  }
+  if (
+    copy.newStudentTopics.some((t) => t.label === trimmed || t.question === trimmed) ||
+    copy.journey.admittedQuickChips.some((chip) => chip === trimmed)
+  ) {
+    return 'new_student';
+  }
+  return null;
+}
+
 function sanitizeBolnaSummary(raw: string): string {
   return raw
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, '[REDACTED]')
@@ -310,6 +337,20 @@ export default function App() {
     return loadSavedJourneyMode();
   });
 
+  useEffect(() => {
+    saveJourneyMode(journeyMode);
+  }, [journeyMode]);
+
+  const [pendingModeSwitch, setPendingModeSwitch] = useState<{
+    targetMode: JourneyMode;
+    showHomeScreen: boolean;
+  } | null>(null);
+  const [modeSwitchDownloaded, setModeSwitchDownloaded] = useState(false);
+  const [modeToast, setModeToast] = useState<{
+    text: string;
+    mode: JourneyMode;
+  } | null>(null);
+
   // Home screen shown on first load (when no saved conversation exists) and on New chat
   const [showHomeScreen, setShowHomeScreen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
@@ -324,7 +365,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     if (typeof window === 'undefined') return [createWelcomeMessage('en-IN', 'admission')];
     const savedMessages = loadMessagesFromStorage();
-    if (savedMessages && savedMessages.length > 0) {
+    if (savedMessages && savedMessages.some((m) => !m.isWelcome)) {
       return savedMessages;
     }
     return [createWelcomeMessage(loadSavedLanguage(), loadSavedJourneyMode())];
@@ -480,8 +521,32 @@ export default function App() {
   const localSessionCallTimestampsRef = useRef<number[]>([]);
   const callDurationTimerRef = useRef<number | null>(null);
   const speakingDecayTimerRef = useRef<number | null>(null);
+  const modeToastTimerRef = useRef<number | null>(null);
   const uiCopyRef = useRef<UiCopy>(uiCopy);
   uiCopyRef.current = uiCopy;
+
+  const hasSelectedCourse = Boolean(
+    hasPrivilegedAccess ||
+      studentLink ||
+      enrollmentStatus?.codeIssued ||
+      enrollmentStatus?.portalUnlocked ||
+      enrollmentStatus?.selectedCourseId,
+  );
+
+  const isPortalUnlocked = Boolean(
+    hasPrivilegedAccess || studentLink || enrollmentStatus?.portalUnlocked,
+  );
+
+  const onboardingTotalCount = NEW_STUDENT_ONBOARDING_STEPS.length;
+  const onboardingCompletedCount = useMemo(() => {
+    const state =
+      signedInUser && remoteOnboardingChecklist
+        ? remoteOnboardingChecklist
+        : loadNewStudentOnboardingState();
+    return NEW_STUDENT_ONBOARDING_STEPS.filter(
+      (step) => state.completedStepIds[step.id] === true,
+    ).length;
+  }, [signedInUser, remoteOnboardingChecklist, newStudentOnboardingOpen]);
 
   // Persist messages & escalations to localStorage
   useEffect(() => {
@@ -526,31 +591,64 @@ export default function App() {
     [journeyMode],
   );
 
-  const handleSwitchJourneyMode = useCallback(
-    (targetMode?: JourneyMode) => {
-      const nextMode: JourneyMode =
-        targetMode ?? (journeyMode === 'admission' ? 'new_student' : 'admission');
-      setJourneyMode(nextMode);
-      saveJourneyMode(nextMode);
-      trackDailyStat('mode_used', { mode: nextMode });
-      setCounsellorStepIndex(null);
-      if (!showHomeScreen && !messages.some((m) => m.role === 'user')) {
-        setMessages([createWelcomeMessage(voiceLang, nextMode)]);
-      }
-    },
-    [journeyMode, messages, showHomeScreen, voiceLang],
-  );
+  const showModeToast = useCallback((text: string, mode: JourneyMode) => {
+    if (modeToastTimerRef.current !== null) {
+      window.clearTimeout(modeToastTimerRef.current);
+    }
+    setModeToast({ text, mode });
+    modeToastTimerRef.current = window.setTimeout(() => {
+      setModeToast(null);
+      modeToastTimerRef.current = null;
+    }, 4500);
+  }, []);
 
-  const handleSelectHomeJourney = useCallback(
-    (mode: JourneyMode) => {
-      setJourneyMode(mode);
-      saveJourneyMode(mode);
-      trackDailyStat('mode_used', { mode });
+  const closeAllWorkspacePanels = useCallback(() => {
+    setMobileMenuOpen(false);
+    setExploreProgrammesOpen(false);
+    setProgrammeFinderOpen(false);
+    setAdmissionResolverOpen(false);
+    setChecklistTrackerOpen(false);
+    setDocumentCheckOpen(false);
+    setNewStudentOnboardingOpen(false);
+    setUniversitySetupOpen(false);
+    setAcademicLifeOpen(false);
+    setSgpaCalculatorOpen(false);
+    setTimetableExplainerOpen(false);
+    setTerminologyTranslatorOpen(false);
+    setFirstDayGuideOpen(false);
+    setCampusGuideOpen(false);
+    setEligibilityCheckerOpen(false);
+    setCourseEnrollmentOpen(false);
+    setStudentLoginOpen(false);
+    setTrustPageOpen(false);
+    setStaffViewOpen(false);
+    setStaffAuthGateOpen(false);
+    setDemoScriptOpen(false);
+    setWebCallPanelOpen(false);
+  }, []);
+
+  const autoSwitchModeForItem = useCallback(
+    (targetMode: JourneyMode, itemLabel?: string) => {
+      if (journeyMode === targetMode) return;
+      setJourneyMode(targetMode);
+      saveJourneyMode(targetMode);
+      trackDailyStat('mode_used', { mode: targetMode });
       setCounsellorStepIndex(null);
-      setShowHomeScreen(false);
-      setMessages([createWelcomeMessage(voiceLang, mode)]);
+      const targetLabel =
+        targetMode === 'new_student'
+          ? uiCopy.journey.newStudentModeLabel
+          : uiCopy.journey.admissionModeLabel;
+      const toastText = itemLabel
+        ? `Switched to ${targetLabel} for "${itemLabel}".`
+        : `Switched to ${targetLabel}.`;
+      showModeToast(toastText, targetMode);
     },
-    [voiceLang],
+    [
+      journeyMode,
+      showModeToast,
+      uiCopy.journey.admissionModeLabel,
+      uiCopy.journey.newStudentModeLabel,
+    ],
   );
 
   const handleUpdateStudentProfile = useCallback(
@@ -950,18 +1048,21 @@ export default function App() {
 
   const openEligibilityChecker = useCallback(
     (tab: 'checker' | 'compare' = 'checker', preselectIds?: string[]) => {
+      autoSwitchModeForItem(
+        'admission',
+        tab === 'compare' ? 'Compare programmes' : 'Smart Eligibility Checker',
+      );
       setEligibilityCheckerTab(tab);
       if (preselectIds && preselectIds.length > 0) {
         setEligibilityPreselectIds(preselectIds);
       }
       setEligibilityCheckerOpen(true);
     },
-    [],
+    [autoSwitchModeForItem],
   );
 
   const handleStartCounsellor = useCallback(() => {
-    setJourneyMode('admission');
-    saveJourneyMode('admission');
+    autoSwitchModeForItem('admission', 'Admission Counsellor');
     setShowHomeScreen(false);
     setCounsellorStepIndex(0);
     const payload = getCounsellorPromptForStep('class12Percent', studentProfile, voiceLang);
@@ -978,7 +1079,7 @@ export default function App() {
         counsellorStep: payload.counsellorStep,
       },
     ]);
-  }, [studentProfile, voiceLang]);
+  }, [autoSwitchModeForItem, studentProfile, voiceLang]);
 
   const handleCounsellorCallback = useCallback(
     (querySeed: string) => {
@@ -1199,6 +1300,8 @@ export default function App() {
         const nextMode = target.journeyMode ?? 'admission';
         setJourneyMode(nextMode);
         saveJourneyMode(nextMode);
+        setCounsellorStepIndex(null);
+        setMessages([createWelcomeMessage(voiceLang, nextMode)]);
         setPlatformView('helpdesk');
         setShowHomeScreen(true);
         return;
@@ -1211,7 +1314,7 @@ export default function App() {
         handleOpenStaffPortal();
       }
     },
-    [handleOpenModule, handleOpenStaffPortal, handleReplayTour, openTrustPage],
+    [handleOpenModule, handleOpenStaffPortal, handleReplayTour, openTrustPage, voiceLang],
   );
 
   // Open Staff Auth Gate ONLY when URL explicitly contains ?staff=1
@@ -1269,6 +1372,10 @@ export default function App() {
       window.removeEventListener('beforeunload', handleTabClose);
       window.removeEventListener('pagehide', handleTabClose);
       clearWebCallTimers();
+      if (modeToastTimerRef.current !== null) {
+        window.clearTimeout(modeToastTimerRef.current);
+        modeToastTimerRef.current = null;
+      }
       void webCallRef.current?.stop();
       abortRef.current?.abort();
       if (speechSynthesisSupported) {
@@ -1558,6 +1665,7 @@ export default function App() {
           return;
         }
         if (prompt === 'Resend my roll number') {
+          autoSwitchModeForItem('admission', 'Resend my roll number');
           setShowHomeScreen(false);
           void handleResendRollNumber().then((note) => {
             if (!note) return;
@@ -1581,6 +1689,18 @@ export default function App() {
             ]);
           });
           return;
+        }
+      }
+
+      let detectedChipMode: JourneyMode | null = null;
+      if (!options?.isRetry && !options?.isFreeText) {
+        detectedChipMode = detectChipTargetMode(prompt, uiCopy);
+        if (
+          !options?.forceJourneyMode &&
+          detectedChipMode &&
+          detectedChipMode !== journeyMode
+        ) {
+          autoSwitchModeForItem(detectedChipMode);
         }
       }
 
@@ -1715,7 +1835,8 @@ export default function App() {
       }, 30_000);
 
       try {
-        const effectiveJourneyMode = options?.forceJourneyMode ?? journeyMode;
+        const effectiveJourneyMode =
+          options?.forceJourneyMode ?? detectedChipMode ?? journeyMode;
         const response = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1990,6 +2111,7 @@ export default function App() {
     },
     [
       autoSpeak,
+      autoSwitchModeForItem,
       counsellorStepIndex,
       enrollmentStatus?.maskedEmail,
       enrollmentStatus?.selectedProgrammeName,
@@ -2003,6 +2125,7 @@ export default function App() {
       speakText,
       speechSynthesisSupported,
       studentProfile,
+      uiCopy,
       voiceLang,
     ],
   );
@@ -2072,6 +2195,101 @@ export default function App() {
     link.download = `krmu-helpdesk-chat-${new Date().toISOString().slice(0, 10)}.txt`;
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  const executeModeSwitchReset = (
+    nextMode: JourneyMode,
+    opts?: { showHomeScreen?: boolean },
+  ) => {
+    // 1. Cancel any in-flight AI stream request
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsStreaming(false);
+
+    // 2. Stop text-to-speech playback
+    if (speechSynthesisSupported) {
+      window.speechSynthesis.cancel();
+      setSpeakingMessageId(null);
+    }
+
+    // 3. Stop any active Bolna web voice call
+    webCallInFlightRef.current = false;
+    clearWebCallTimers();
+    setWebCallVolume(0);
+    setWebCallUiState('ended');
+    void webCallRef.current?.stop().catch(() => {});
+
+    // 4. Close all open drawers, modals, and panels & clear counsellor flow
+    closeAllWorkspacePanels();
+    setCounsellorStepIndex(null);
+
+    // 5. Archive previous conversation counts for analytics if user spoke
+    if (hasUserMessages) {
+      const nextCount = completedChatsCount + 1;
+      setCompletedChatsCount(nextCount);
+      saveCompletedChatsCount(nextCount);
+      setArchivedAnalytics((prev) => archiveChatAnalytics(prev, messages));
+    }
+
+    // 6. Drop old conversation from model context & load target mode welcome + home
+    setJourneyMode(nextMode);
+    saveJourneyMode(nextMode);
+    trackDailyStat('mode_used', { mode: nextMode });
+    setMessages([createWelcomeMessage(voiceLang, nextMode)]);
+    setPlatformView('helpdesk');
+    setShowHomeScreen(opts?.showHomeScreen ?? true);
+
+    const nextModeLabel =
+      nextMode === 'new_student'
+        ? uiCopy.journey.newStudentModeLabel
+        : uiCopy.journey.admissionModeLabel;
+    showModeToast(`Switched to ${nextModeLabel}. Started a new chat.`, nextMode);
+  };
+
+  const handleSwitchJourneyMode = (
+    targetMode?: JourneyMode,
+    opts?: { showHomeScreen?: boolean },
+  ) => {
+    const nextMode: JourneyMode =
+      targetMode ?? (journeyMode === 'admission' ? 'new_student' : 'admission');
+    if (nextMode === journeyMode) {
+      if (opts?.showHomeScreen === false) {
+        setShowHomeScreen(false);
+      }
+      return;
+    }
+
+    const nextShowHome = opts?.showHomeScreen ?? true;
+    const hasConversation = messages.some((m) => !m.isWelcome);
+    if (hasConversation) {
+      setModeSwitchDownloaded(false);
+      setPendingModeSwitch({ targetMode: nextMode, showHomeScreen: nextShowHome });
+      return;
+    }
+
+    executeModeSwitchReset(nextMode, { showHomeScreen: nextShowHome });
+  };
+
+  const handleSelectHomeJourney = (mode: JourneyMode) => {
+    if (mode === journeyMode) {
+      setCounsellorStepIndex(null);
+      setShowHomeScreen(false);
+      return;
+    }
+    handleSwitchJourneyMode(mode, { showHomeScreen: true });
+  };
+
+  const handleConfirmPendingModeSwitch = () => {
+    if (!pendingModeSwitch) return;
+    const { targetMode, showHomeScreen: nextShowHome } = pendingModeSwitch;
+    setPendingModeSwitch(null);
+    setModeSwitchDownloaded(false);
+    executeModeSwitchReset(targetMode, { showHomeScreen: nextShowHome });
+  };
+
+  const handleDownloadBeforeModeSwitch = () => {
+    handleDownloadChat();
+    setModeSwitchDownloaded(true);
   };
 
   const handleFeedback = (messageId: string, vote: FeedbackVote) => {
@@ -2232,7 +2450,7 @@ export default function App() {
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             hasMessages={hasUserMessages}
             journeyMode={journeyMode}
-            onSwitchJourneyMode={() => handleSwitchJourneyMode()}
+            onSwitchJourneyMode={(targetMode) => handleSwitchJourneyMode(targetMode)}
             uiCopy={uiCopy}
             voiceLang={voiceLang}
             onChangeVoiceLang={handleChangeLanguage}
@@ -2248,6 +2466,42 @@ export default function App() {
             onOpenDemoScript={isAdmin ? () => setDemoScriptOpen(true) : undefined}
           />
         </div>
+
+        {modeToast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed top-[72px] sm:top-[76px] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 print:hidden"
+          >
+            <div
+              className={`pointer-events-auto flex items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm font-medium shadow-lg backdrop-blur-md ${
+                modeToast.mode === 'new_student'
+                  ? 'border-teal-300 bg-teal-50/95 text-teal-950 dark:border-teal-700/70 dark:bg-teal-950/95 dark:text-teal-100'
+                  : 'border-amber-300 bg-amber-50/95 text-krmu-navy dark:border-amber-500/40 dark:bg-slate-900/95 dark:text-amber-200'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <CheckCircle2
+                  className={`h-4 w-4 shrink-0 ${
+                    modeToast.mode === 'new_student'
+                      ? 'text-teal-600 dark:text-teal-400'
+                      : 'text-krmu-gold'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="leading-snug">{modeToast.text}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setModeToast(null)}
+                aria-label="Dismiss notification"
+                className="inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-lg text-current/70 hover:bg-black/5 hover:text-current dark:hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {platformView === 'hub' ? (
           <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto chat-scroll focus:outline-none">
@@ -2377,6 +2631,7 @@ export default function App() {
             onOpenExploreProgrammes={() => setExploreProgrammesOpen(true)}
             onOpenProgrammeFinder={() => setProgrammeFinderOpen(true)}
             onOpenCourseEnrollment={() => handleOpenCourseEnrollment()}
+            onOpenStudentDashboard={() => handleOpenModule('student_dashboard')}
             onOpenEligibilityChecker={() => openEligibilityChecker('checker')}
             onOpenAdmissionResolver={() => setAdmissionResolverOpen(true)}
             onOpenChecklistTracker={() => setChecklistTrackerOpen(true)}
@@ -2393,6 +2648,7 @@ export default function App() {
             onStartWebCall={handleStartWebCall}
             webCallActive={webCallActive}
             bolnaCallEnabled={bolnaCallEnabled}
+            hasSelectedCourse={hasSelectedCourse}
             disabled={isStreaming}
             journeyMode={journeyMode}
             uiCopy={uiCopy}
@@ -2475,10 +2731,25 @@ export default function App() {
             {showHomeScreen ? (
               <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden chat-scroll">
                 <HomeScreen
+                  journeyMode={journeyMode}
                   uiCopy={uiCopy}
+                  hasSelectedCourse={hasSelectedCourse}
+                  isPortalUnlocked={isPortalUnlocked}
+                  onboardingCompletedCount={onboardingCompletedCount}
+                  onboardingTotalCount={onboardingTotalCount}
                   onSelectJourney={handleSelectHomeJourney}
                   onAskQuestion={(q) => sendMessage(q, { isFreeText: true })}
+                  onSelectStarterChip={(chip) =>
+                    sendMessage(resolveQuickReplyQuestion(chip), {
+                      forceJourneyMode: journeyMode,
+                    })
+                  }
+                  onOpenProgrammeFinder={() => setProgrammeFinderOpen(true)}
                   onOpenCourseEnrollment={() => handleOpenCourseEnrollment()}
+                  onOpenOnboardingChecklist={() => setNewStudentOnboardingOpen(true)}
+                  onOpenUniversitySetup={() => setUniversitySetupOpen(true)}
+                  onOpenFirstDayGuide={() => setFirstDayGuideOpen(true)}
+                  onOpenStudentDashboard={() => handleOpenModule('student_dashboard')}
                   disabled={isStreaming}
                 />
               </div>
@@ -2512,23 +2783,64 @@ export default function App() {
                           uiCopy={uiCopy}
                           onFeedback={handleFeedback}
                           onRetry={(prompt) => sendMessage(prompt, { isRetry: true })}
-                          onQuickReply={(text) => sendMessage(resolveQuickReplyQuestion(text))}
+                          onQuickReply={(text) => {
+                            const chipTargetMode = detectChipTargetMode(text, uiCopy);
+                            if (chipTargetMode && chipTargetMode !== journeyMode) {
+                              autoSwitchModeForItem(chipTargetMode, text);
+                            }
+                            void sendMessage(resolveQuickReplyQuestion(text), {
+                              ...(chipTargetMode ? { forceJourneyMode: chipTargetMode } : {}),
+                            });
+                          }}
                           onToggleSpeak={handleToggleSpeak}
                           onEscalationSuccess={handleEscalationSuccess}
                           onSwitchJourneyMode={(targetMode) => handleSwitchJourneyMode(targetMode)}
                           onOpenEligibilityChecker={(tab, ids) => openEligibilityChecker(tab, ids)}
                           onRequestCallbackFromCounsellor={handleCounsellorCallback}
-                          onOpenAdmissionResolver={() => setAdmissionResolverOpen(true)}
-                          onOpenChecklistTracker={() => setChecklistTrackerOpen(true)}
-                          onOpenDocumentCheck={() => setDocumentCheckOpen(true)}
-                          onOpenNewStudentOnboarding={() => setNewStudentOnboardingOpen(true)}
-                          onOpenUniversitySetup={() => setUniversitySetupOpen(true)}
-                          onOpenAcademicLife={() => setAcademicLifeOpen(true)}
-                          onOpenSgpaCalculator={() => setSgpaCalculatorOpen(true)}
-                          onOpenTimetableExplainer={() => setTimetableExplainerOpen(true)}
-                          onOpenTerminologyTranslator={() => setTerminologyTranslatorOpen(true)}
-                          onOpenFirstDayGuide={() => setFirstDayGuideOpen(true)}
-                          onOpenCampusGuide={() => setCampusGuideOpen(true)}
+                          onOpenAdmissionResolver={() => {
+                            autoSwitchModeForItem('admission', 'Admission guidance');
+                            setAdmissionResolverOpen(true);
+                          }}
+                          onOpenChecklistTracker={() => {
+                            autoSwitchModeForItem('admission', 'Admission checklist & tracker');
+                            setChecklistTrackerOpen(true);
+                          }}
+                          onOpenDocumentCheck={() => {
+                            autoSwitchModeForItem('admission', 'AI Document Check');
+                            setDocumentCheckOpen(true);
+                          }}
+                          onOpenNewStudentOnboarding={() => {
+                            autoSwitchModeForItem('new_student', 'Onboarding checklist');
+                            setNewStudentOnboardingOpen(true);
+                          }}
+                          onOpenUniversitySetup={() => {
+                            autoSwitchModeForItem('new_student', 'University Setup Assistant');
+                            setUniversitySetupOpen(true);
+                          }}
+                          onOpenAcademicLife={() => {
+                            autoSwitchModeForItem('new_student', 'Academic life');
+                            setAcademicLifeOpen(true);
+                          }}
+                          onOpenSgpaCalculator={() => {
+                            autoSwitchModeForItem('new_student', 'SGPA / CGPA');
+                            setSgpaCalculatorOpen(true);
+                          }}
+                          onOpenTimetableExplainer={() => {
+                            autoSwitchModeForItem('new_student', 'Timetable explainer');
+                            setTimetableExplainerOpen(true);
+                          }}
+                          onOpenTerminologyTranslator={() => {
+                            autoSwitchModeForItem('new_student', 'Terminology translator');
+                            setTerminologyTranslatorOpen(true);
+                          }}
+                          onOpenFirstDayGuide={() => {
+                            autoSwitchModeForItem('new_student', 'First day guide');
+                            setFirstDayGuideOpen(true);
+                          }}
+                          onOpenCampusGuide={() => {
+                            autoSwitchModeForItem('new_student', 'Campus guide');
+                            setCampusGuideOpen(true);
+                          }}
                           showResendRollNumberChip={Boolean(
                             signedInUser &&
                               !hasPrivilegedAccess &&
@@ -2569,6 +2881,7 @@ export default function App() {
                   }}
                   speechRecognitionSupported={speechRecognitionSupported}
                   speechSynthesisSupported={speechSynthesisSupported}
+                  journeyMode={journeyMode}
                   uiCopy={uiCopy}
                 />
               </>
@@ -2874,6 +3187,23 @@ export default function App() {
           onOpenModuleAfterUnlock={(target) => {
             setStudentLoginOpen(false);
             setPlatformView(target);
+          }}
+        />
+
+        <ModeSwitchConfirmModal
+          isOpen={pendingModeSwitch !== null}
+          targetMode={pendingModeSwitch?.targetMode ?? 'new_student'}
+          targetModeLabel={
+            (pendingModeSwitch?.targetMode ?? 'new_student') === 'new_student'
+              ? uiCopy.journey.newStudentModeLabel
+              : uiCopy.journey.admissionModeLabel
+          }
+          hasDownloaded={modeSwitchDownloaded}
+          onConfirmSwitch={handleConfirmPendingModeSwitch}
+          onDownloadFirst={handleDownloadBeforeModeSwitch}
+          onCancel={() => {
+            setPendingModeSwitch(null);
+            setModeSwitchDownloaded(false);
           }}
         />
       </div>

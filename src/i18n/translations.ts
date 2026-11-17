@@ -45,6 +45,8 @@ export interface UiCopy {
     newStudentCardAudience: string;
     newStudentCardBullets: string[];
     homeInputPlaceholder: string;
+    admissionInputPlaceholder: string;
+    newStudentInputPlaceholder: string;
     admittedWelcomeMessage: string;
     admittedQuickChips: string[];
     switchToNewStudentSuggestion: string;
@@ -575,6 +577,8 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         'Explore the campus',
       ],
       homeInputPlaceholder: 'Or simply ask Kavya anything...',
+      admissionInputPlaceholder: 'Ask about programmes, fees, eligibility...',
+      newStudentInputPlaceholder: 'Ask about onboarding, ERP, timetable, campus...',
       admittedWelcomeMessage:
         "Congratulations! I can't verify admission status, so I'll trust what you tell me. Official confirmation always comes from the university.\n\nChoose an onboarding topic below or ask me about university systems, Aarambh orientation, campus facilities, or preparing for your first day!",
       admittedQuickChips: [
@@ -1174,6 +1178,8 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         'कैंपस को जानें',
       ],
       homeInputPlaceholder: 'या काव्या से कुछ भी पूछें...',
+      admissionInputPlaceholder: 'कोर्स, फीस, पात्रता के बारे में पूछें...',
+      newStudentInputPlaceholder: 'ऑनबोर्डिंग, ERP, टाइमटेबल, कैंपस के बारे में पूछें...',
       admittedWelcomeMessage:
         "Congratulations! I can't verify admission status, so I'll trust what you tell me. Official confirmation always comes from the university.\n\nनीचे कोई ऑनबोर्डिंग विषय चुनें या पोर्टल, आरंभ ओरिएंटेशन और कैंपस सुविधाओं के बारे में पूछें!",
       admittedQuickChips: [

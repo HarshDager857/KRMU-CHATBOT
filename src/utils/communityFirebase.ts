@@ -41,7 +41,6 @@ import {
   type CommunityModerationLogDoc,
   type CommunityNotificationDoc,
   type CommunityNotificationSettings,
-  type CommunityNotificationType,
   type CommunityPostDoc,
   type CommunityPostType,
   type CommunityProfileDoc,
@@ -64,7 +63,7 @@ async function createCommunityNotification(params: {
   recipientUid: string;
   actorUid: string;
   actorName: string;
-  type: CommunityNotificationType;
+  type: CommunityNotificationDoc['type'];
   targetId: string;
   message: string;
   recipientSettings?: CommunityNotificationSettings;

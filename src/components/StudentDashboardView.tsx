@@ -1957,6 +1957,7 @@ export function StudentDashboardView({
                     onToggleAutoSpeak={onToggleAutoSpeak}
                     speechRecognitionSupported={speechRecognitionSupported}
                     speechSynthesisSupported={speechSynthesisSupported}
+                    journeyMode="new_student"
                     uiCopy={uiCopy}
                   />
                 </section>

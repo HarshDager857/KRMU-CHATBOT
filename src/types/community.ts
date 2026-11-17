@@ -187,19 +187,12 @@ export interface CommunityTopicDoc {
   updatedAt?: unknown;
 }
 
-export type CommunityNotificationType =
-  | 'like'
-  | 'comment'
-  | 'follow'
-  | 'group_invite'
-  | 'faculty_verify';
-
 export interface CommunityNotificationDoc {
   id: string;
   recipientUid: string;
   actorUid: string;
   actorName: string;
-  type: CommunityNotificationType;
+  type: 'like' | 'comment' | 'follow' | 'group_invite' | 'faculty_verify';
   targetId: string;
   message: string;
   read: boolean;

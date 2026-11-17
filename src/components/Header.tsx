@@ -35,7 +35,7 @@ interface HeaderProps {
   onOpenMobileMenu: () => void;
   hasMessages: boolean;
   journeyMode: JourneyMode;
-  onSwitchJourneyMode: () => void;
+  onSwitchJourneyMode: (targetMode?: JourneyMode) => void;
   uiCopy: UiCopy;
   voiceLang: VoiceLang;
   onChangeVoiceLang: (lang: VoiceLang) => void;
@@ -84,16 +84,11 @@ export function Header({
     if (!overflowOpen && !accountOpen) return;
 
     const handleClickOutside = (event: MouseEvent) => {
-      if (
-        menuContainerRef.current &&
-        !menuContainerRef.current.contains(event.target as Node)
-      ) {
+      const target = event.target as Node;
+      if (menuContainerRef.current && !menuContainerRef.current.contains(target)) {
         setOverflowOpen(false);
       }
-      if (
-        accountContainerRef.current &&
-        !accountContainerRef.current.contains(event.target as Node)
-      ) {
+      if (accountContainerRef.current && !accountContainerRef.current.contains(target)) {
         setAccountOpen(false);
       }
     };
@@ -142,8 +137,18 @@ export function Header({
     isAdmin || userAccount?.role === 'staff' || userAccount?.role === 'admin';
   const hCopy = uiCopy.platform.header;
 
+  const isNewStudent = journeyMode === 'new_student';
+  const modeChipClasses = isNewStudent
+    ? 'border-teal-300/80 bg-teal-50/80 text-teal-900 dark:border-teal-600/50 dark:bg-teal-950/50 dark:text-teal-200'
+    : 'border-amber-300/80 bg-amber-50/75 text-krmu-navy dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200';
+  const headerBorderClass = inHelpdesk
+    ? isNewStudent
+      ? 'border-b-2 border-b-teal-500/70 dark:border-b-teal-500/50'
+      : 'border-b-2 border-b-amber-400/75 dark:border-b-amber-500/45'
+    : 'border-b border-slate-200/80 dark:border-slate-800/80';
+
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/95">
+    <header className={`sticky top-0 z-30 bg-white/95 backdrop-blur-md transition-colors dark:bg-slate-900/95 ${headerBorderClass}`}>
       <div className="flex min-h-14 sm:min-h-16 items-center justify-between gap-2 px-4 py-1.5 sm:px-6 lg:px-8">
         {/* Left: Mobile drawer trigger + Logo + Name */}
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
@@ -174,21 +179,27 @@ export function Header({
         {/* Right: Mode chip (desktop), Language selector (desktop), Account menu, Theme toggle, Overflow three-dot menu */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {inHelpdesk && (
-            <div className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/80 px-2.5 py-1 text-xs dark:border-slate-700/80 dark:bg-slate-800/80">
-              <span className="font-medium text-krmu-navy dark:text-amber-300">
-                {journeyMode === 'new_student'
+            <div className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs transition-colors ${modeChipClasses}`}>
+              <span
+                className={`h-2 w-2 rounded-full shrink-0 ${
+                  isNewStudent ? 'bg-teal-500' : 'bg-krmu-gold'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="font-semibold">
+                {isNewStudent
                   ? uiCopy.journey.newStudentModeLabel
                   : uiCopy.journey.admissionModeLabel}
               </span>
               <button
                 type="button"
-                onClick={onSwitchJourneyMode}
+                onClick={() => onSwitchJourneyMode()}
                 title={
-                  journeyMode === 'new_student'
+                  isNewStudent
                     ? uiCopy.journey.admissionModeLabel
                     : uiCopy.journey.newStudentModeLabel
                 }
-                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-krmu-gold hover:text-krmu-navy dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-krmu-gold"
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
               >
                 <ArrowLeftRight className="h-3 w-3" aria-hidden="true" />
                 <span>{uiCopy.journey.switchLabel}</span>
@@ -235,17 +246,17 @@ export function Header({
                 type="button"
                 onClick={() => {
                   setOverflowOpen(false);
-                  setAccountOpen((prev) => !prev);
+                  setAccountOpen((o) => !o);
                 }}
                 aria-expanded={accountOpen}
                 aria-haspopup="menu"
-                aria-label={userAccount?.displayName || signedInUser.displayName}
-                title={userAccount?.displayName || signedInUser.displayName}
+                aria-label={signedInUser.displayName}
+                title={signedInUser.displayName}
                 className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-200/90 bg-emerald-50/70 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-emerald-900 transition-colors hover:bg-emerald-100/70 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-200"
               >
                 <UserCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline max-w-[110px] truncate">
-                  {userAccount?.displayName || signedInUser.displayName}
+                  {signedInUser.displayName}
                 </span>
                 <ChevronDown className="hidden sm:inline h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               </button>
@@ -287,9 +298,9 @@ export function Header({
                       setAccountOpen(false);
                       onOpenStaffDashboard();
                     }}
-                    className="mt-1 flex w-full min-h-[40px] items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-krmu-navy hover:bg-slate-100 dark:text-krmu-gold dark:hover:bg-slate-800"
+                    className="mt-1 flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-krmu-navy hover:bg-slate-100 dark:text-krmu-gold dark:hover:bg-slate-800"
                   >
-                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>{hCopy.openStaffDashboard}</span>
                   </button>
                 )}
@@ -299,11 +310,33 @@ export function Header({
                   role="menuitem"
                   onClick={() => {
                     setAccountOpen(false);
+                    onSwitchJourneyMode(isNewStudent ? 'admission' : 'new_student');
+                  }}
+                  className={`mt-0.5 flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors ${
+                    isNewStudent
+                      ? 'text-krmu-navy hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-slate-800'
+                      : 'text-teal-800 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {uiCopy.journey.switchLabel}:{' '}
+                    {isNewStudent
+                      ? uiCopy.journey.admissionModeLabel
+                      : uiCopy.journey.newStudentModeLabel}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountOpen(false);
                     onOpenTrustPage('privacy');
                   }}
-                  className="flex w-full min-h-[40px] items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                  className="flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{hCopy.privacyAndDelete}</span>
                 </button>
 
@@ -314,9 +347,9 @@ export function Header({
                     setAccountOpen(false);
                     onSignOut();
                   }}
-                  className="flex w-full min-h-[40px] items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
-                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{hCopy.signOut}</span>
                 </button>
               </div>
@@ -447,11 +480,17 @@ export function Header({
         {inHelpdesk ? (
           <button
             type="button"
-            onClick={onSwitchJourneyMode}
-            className="inline-flex min-h-[44px] min-w-0 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-1.5 text-xs font-medium text-krmu-navy dark:border-slate-700 dark:bg-slate-800 dark:text-amber-300"
+            onClick={() => onSwitchJourneyMode()}
+            className={`inline-flex min-h-[44px] min-w-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${modeChipClasses}`}
           >
+            <span
+              className={`h-2 w-2 rounded-full shrink-0 ${
+                isNewStudent ? 'bg-teal-500' : 'bg-krmu-gold'
+              }`}
+              aria-hidden="true"
+            />
             <span className="truncate">
-              {journeyMode === 'new_student'
+              {isNewStudent
                 ? uiCopy.journey.newStudentModeLabel
                 : uiCopy.journey.admissionModeLabel}
             </span>
