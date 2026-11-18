@@ -247,14 +247,17 @@ export function TrustPagesModal({
 
                 <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 dark:border-amber-800/50 dark:bg-amber-950/25">
                   <p className="font-semibold text-amber-900 dark:text-amber-200">
-                    Phase 3 · Demo &amp; Future University Pilots
+                    Phase 3 · Demo-Grade Verification &amp; Pilot Modules
                   </p>
                   <ul className="mt-1.5 list-disc pl-4 space-y-1">
+                    <li>
+                      <strong>Course Selection, Demo Fee &amp; Roll-Number Unlock (Demo-grade verification):</strong> Prototype enrollment &amp; client-side salted roll-number code flow stored in Firestore and emailed via your signed-in Gmail permission—strictly for demonstration, not live university payment or ERP provisioning.
+                    </li>
                     <li>
                       <strong>Student Dashboard (Demo):</strong> Sample UI preview only (not connected to live ERP attendance/timetables yet).
                     </li>
                     <li>
-                      <strong>Campus Community (Demo · Closed Pilot):</strong> Read-only mockup of peer forums pending moderation workflows.
+                      <strong>Campus Community (Pilot):</strong> 18+ verified peer community pilot with text &amp; safe links, per-section privacy, reporting, blocking, and moderation controls.
                     </li>
                   </ul>
                 </div>

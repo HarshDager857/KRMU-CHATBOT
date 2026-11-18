@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,10 +9,12 @@ import {
   Bell,
   Check,
   CheckCircle2,
+  ChevronDown,
   ExternalLink,
   Flag,
   GraduationCap,
   Heart,
+  Home,
   Link2,
   Lock,
   MessageSquare,
@@ -24,6 +27,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  UserCircle2,
   UserPlus,
   Users,
   VolumeX,
@@ -42,7 +46,7 @@ import type {
   CommunityCommentDoc,
   CommunityGroupCategory,
   CommunityGroupDoc,
-  CommunityNotificationDoc,
+  CommunityNotificationItem,
   CommunityNotificationSettings,
   CommunityPostDoc,
   CommunityPostType,
@@ -52,6 +56,7 @@ import type {
   CommunityReportTargetType,
   CommunitySectionVisibility,
   CommunitySnapshot,
+  CommunitySubView,
   CommunityTeammateKind,
   CommunityTopicId,
   ProfileSectionVisibilityKey,
@@ -62,6 +67,7 @@ import {
   adminCreateFacultyOrClubProfile,
   approveOrDeclineGroupRequest,
   blockCommunityUser,
+  createAdminTestNotification,
   createCommunityComment,
   createCommunityGroup,
   createCommunityPost,
@@ -72,6 +78,7 @@ import {
   leaveCommunityGroup,
   loadCommentsForPost,
   loadCommunitySnapshot,
+  loadUserNotificationsPage,
   markAllCommunityNotificationsRead,
   markCommunityNotificationRead,
   moderatorResolveReport,
@@ -94,13 +101,7 @@ import {
   ProfileDetailModal,
 } from './CampusCommunityModals';
 
-type CommunityTab =
-  | 'feed'
-  | 'people'
-  | 'groups'
-  | 'notifications'
-  | 'profile'
-  | 'moderation';
+type CommunityPrimaryTab = 'feed' | 'people' | 'groups' | 'moderation';
 
 type FeedScope = 'my_feed' | 'all' | 'find_teammates' | 'achievements';
 
@@ -112,6 +113,10 @@ interface CampusCommunityViewProps {
   onOpenStudentLogin: () => void;
   onBackToHub: () => void;
   uiCopy?: UiCopy;
+  unreadNotifCount?: number;
+  unreadNotifBadge?: string | null;
+  externalSubView?: CommunitySubView;
+  onExternalSubViewConsumed?: () => void;
 }
 
 function getInitials(name: string): string {
@@ -166,6 +171,10 @@ export function CampusCommunityView({
   onOpenStudentLogin,
   onBackToHub,
   uiCopy = UI_TRANSLATIONS['en-IN'],
+  unreadNotifCount = 0,
+  unreadNotifBadge = null,
+  externalSubView = null,
+  onExternalSubViewConsumed,
 }: CampusCommunityViewProps) {
   const cCopy = uiCopy.platform.campusCommunity;
   const isAdmin = Boolean(
@@ -174,6 +183,9 @@ export function CampusCommunityView({
   );
   const isStaffOrAdmin = Boolean(
     isAdmin || (signedInUser && userAccount?.role === 'staff'),
+  );
+  const canSeeModerationTab = Boolean(
+    signedInUser && (isAdmin || userAccount?.role === 'moderator'),
   );
   const isModeratorOrAdmin = Boolean(
     isStaffOrAdmin || (signedInUser && userAccount?.role === 'moderator'),
@@ -187,7 +199,23 @@ export function CampusCommunityView({
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusSuccess, setStatusSuccess] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<CommunityTab>('feed');
+  const [activeTab, setActiveTab] = useState<CommunityPrimaryTab>('feed');
+  const [activeSubScreen, setActiveSubScreen] = useState<CommunitySubView>(null);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileButtonRef = useRef<HTMLButtonElement | null>(null);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Lazy-loaded paginated Notifications state (20 per page, loaded ONLY when Notifications screen open)
+  const [notifItems, setNotifItems] = useState<CommunityNotificationItem[]>([]);
+  const [notifCursor, setNotifCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(
+    null,
+  );
+  const [notifHasMore, setNotifHasMore] = useState(false);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifLoadingMore, setNotifLoadingMore] = useState(false);
+  const [notifMarkingAll, setNotifMarkingAll] = useState(false);
+  const [creatingTestNotif, setCreatingTestNotif] = useState(false);
+
   const [feedScope, setFeedScope] = useState<FeedScope>('all');
   const [selectedTopic, setSelectedTopic] = useState<CommunityTopicId | 'all'>('all');
   const [showMutedNotice, setShowMutedNotice] = useState(false);
@@ -361,6 +389,148 @@ export function CampusCommunityView({
     return s;
   }, [snapshot]);
 
+  const loadNotificationsInitial = useCallback(async () => {
+    if (!signedInUser) return;
+    setNotifLoading(true);
+    try {
+      const page = await loadUserNotificationsPage({
+        uid: signedInUser.uid,
+        blockedUidSet: blockedSet,
+        pageSize: 20,
+      });
+      setNotifItems(page.items);
+      setNotifCursor(page.nextCursor);
+      setNotifHasMore(page.hasMore);
+    } catch (err) {
+      setStatusError(
+        err instanceof Error ? err.message : 'Unable to load notifications right now.',
+      );
+    } finally {
+      setNotifLoading(false);
+    }
+  }, [blockedSet, signedInUser]);
+
+  const loadMoreNotifications = useCallback(async () => {
+    if (!signedInUser || !notifHasMore || notifLoadingMore || !notifCursor) return;
+    setNotifLoadingMore(true);
+    try {
+      const page = await loadUserNotificationsPage({
+        uid: signedInUser.uid,
+        blockedUidSet: blockedSet,
+        pageSize: 20,
+        cursor: notifCursor,
+      });
+      setNotifItems((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const next = page.items.filter((item) => !seen.has(item.id));
+        return [...prev, ...next];
+      });
+      setNotifCursor(page.nextCursor);
+      setNotifHasMore(page.hasMore);
+    } catch (err) {
+      setStatusError(
+        err instanceof Error ? err.message : 'Unable to load more notifications.',
+      );
+    } finally {
+      setNotifLoadingMore(false);
+    }
+  }, [blockedSet, notifCursor, notifHasMore, notifLoadingMore, signedInUser]);
+
+  // Lazy-load notifications ONLY while the Notifications sub-screen is open
+  useEffect(() => {
+    if (activeSubScreen === 'notifications' && signedInUser && isVerifiedParticipant) {
+      void loadNotificationsInitial();
+    }
+  }, [activeSubScreen, isVerifiedParticipant, loadNotificationsInitial, signedInUser]);
+
+  // Sync external sub-screen requests (e.g. from global top-right Account Menu)
+  useEffect(() => {
+    if (!externalSubView) return;
+    setActiveSubScreen(externalSubView);
+    setProfileMenuOpen(false);
+    onExternalSubViewConsumed?.();
+  }, [externalSubView, onExternalSubViewConsumed]);
+
+  // Fall back from moderation tab if user does not hold moderator/admin role
+  useEffect(() => {
+    if (activeTab === 'moderation' && !canSeeModerationTab) {
+      setActiveTab('feed');
+    }
+  }, [activeTab, canSeeModerationTab]);
+
+  // Profile dropdown menu outside-click, Escape, arrow-key navigation & focus return
+  const closeProfileMenu = useCallback((returnFocus = false) => {
+    setProfileMenuOpen(false);
+    if (returnFocus) {
+      requestAnimationFrame(() => profileButtonRef.current?.focus());
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+
+    const getMenuItems = (): HTMLButtonElement[] => {
+      if (!profileMenuRef.current) return [];
+      return Array.from(
+        profileMenuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      );
+    };
+
+    // Focus first item when menu opens
+    requestAnimationFrame(() => {
+      const items = getMenuItems();
+      items[0]?.focus();
+    });
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(target) &&
+        profileButtonRef.current &&
+        !profileButtonRef.current.contains(target)
+      ) {
+        closeProfileMenu(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeProfileMenu(true);
+        return;
+      }
+
+      const items = getMenuItems();
+      if (items.length === 0) return;
+      const activeIdx = items.findIndex((el) => el === document.activeElement);
+
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        const nextIdx = activeIdx >= 0 ? (activeIdx + 1) % items.length : 0;
+        items[nextIdx]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        const prevIdx =
+          activeIdx >= 0 ? (activeIdx - 1 + items.length) % items.length : items.length - 1;
+        items[prevIdx]?.focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        items[0]?.focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        items[items.length - 1]?.focus();
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [closeProfileMenu, profileMenuOpen]);
+
   const mutedSet = useMemo(
     () => new Set(myProfile?.mutedUserIds ?? []),
     [myProfile],
@@ -417,11 +587,6 @@ export function CampusCommunityView({
     snapshot.myLikes.forEach((l) => s.add(l.postId));
     return s;
   }, [snapshot]);
-
-  const unreadNotificationsCount = useMemo(
-    () => (snapshot ? snapshot.notifications.filter((n) => !n.read).length : 0),
-    [snapshot],
-  );
 
   const openReportsCount = useMemo(
     () => (snapshot ? snapshot.reports.filter((r) => r.status === 'Open').length : 0),
@@ -1011,6 +1176,55 @@ export function CampusCommunityView({
     }
   };
 
+  const handleMarkSingleNotificationRead = async (notifId: string) => {
+    if (!signedInUser) return;
+    setNotifItems((prev) =>
+      prev.map((item) => (item.id === notifId ? { ...item, read: true } : item)),
+    );
+    try {
+      await markCommunityNotificationRead(signedInUser.uid, notifId);
+    } catch (err) {
+      setStatusError(
+        err instanceof Error ? err.message : 'Unable to mark notification as read.',
+      );
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    if (!signedInUser || notifMarkingAll) return;
+    setNotifMarkingAll(true);
+    try {
+      await markAllCommunityNotificationsRead(signedInUser.uid);
+      setNotifItems((prev) => prev.map((item) => ({ ...item, read: true })));
+    } catch (err) {
+      setStatusError(
+        err instanceof Error ? err.message : 'Unable to mark notifications as read.',
+      );
+    } finally {
+      setNotifMarkingAll(false);
+    }
+  };
+
+  const handleAdminCreateTestNotification = async () => {
+    if (!signedInUser || !isAdmin || creatingTestNotif) return;
+    setCreatingTestNotif(true);
+    setStatusError(null);
+    try {
+      await createAdminTestNotification(
+        signedInUser.uid,
+        myProfile?.realName || signedInUser.displayName || 'Platform Admin',
+      );
+      setStatusSuccess('Test notification created.');
+      await loadNotificationsInitial();
+    } catch (err) {
+      setStatusError(
+        err instanceof Error ? err.message : 'Unable to create test notification.',
+      );
+    } finally {
+      setCreatingTestNotif(false);
+    }
+  };
+
   const handleRespondInvite = async (
     groupId: string,
     accept: boolean,
@@ -1020,7 +1234,10 @@ export function CampusCommunityView({
     try {
       await respondToGroupInvite({ groupId, userId: signedInUser.uid, accept });
       if (notifId) {
-        await markCommunityNotificationRead(notifId);
+        await markCommunityNotificationRead(signedInUser.uid, notifId);
+        setNotifItems((prev) =>
+          prev.map((item) => (item.id === notifId ? { ...item, read: true } : item)),
+        );
       }
       setStatusSuccess(accept ? 'Group invitation accepted.' : 'Group invitation declined.');
       await refreshCommunity();
@@ -1407,21 +1624,140 @@ export function CampusCommunityView({
 
             <div className="flex flex-wrap items-center gap-2">
               {myProfile && (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-950">
-                  <span className="font-semibold text-slate-900 dark:text-white">
-                    {myProfile.realName}
-                  </span>
-                  <span className="text-slate-600 dark:text-slate-300">
-                    {' · '}
-                    <span className="tabular-nums">{myProfile.followersCount}</span> followers
-                  </span>
+                <div className="relative">
+                  <button
+                    ref={profileButtonRef}
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={profileMenuOpen}
+                    onClick={() => setProfileMenuOpen((open) => !open)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown' && !profileMenuOpen) {
+                        e.preventDefault();
+                        setProfileMenuOpen(true);
+                      }
+                    }}
+                    className={`inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      activeSubScreen !== null || profileMenuOpen
+                        ? 'border-krmu-navy bg-krmu-navy text-white dark:border-krmu-gold dark:bg-krmu-gold dark:text-slate-950'
+                        : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-krmu-navy/40 dark:border-slate-800 dark:bg-slate-950 dark:text-white'
+                    }`}
+                  >
+                    <span className="max-w-[160px] truncate">{myProfile.realName}</span>
+                    {unreadNotifCount > 0 && unreadNotifBadge && (
+                      <span
+                        aria-label={`${unreadNotifBadge} unread notifications`}
+                        className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums"
+                      >
+                        {unreadNotifBadge}
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                        profileMenuOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {profileMenuOpen && (
+                    <>
+                      {/* Mobile bottom-sheet backdrop */}
+                      <div
+                        className="fixed inset-0 z-40 bg-slate-950/40 sm:hidden"
+                        aria-hidden="true"
+                        onClick={() => closeProfileMenu(false)}
+                      />
+                      <div
+                        ref={profileMenuRef}
+                        role="menu"
+                        aria-label="Community account menu"
+                        className="fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-slate-200 bg-white p-2 pb-4 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:mt-2 sm:w-64 sm:origin-top-right sm:rounded-xl sm:border sm:p-1.5 sm:shadow-lg dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <div className="border-b border-slate-100 px-3 py-2 text-xs dark:border-slate-800">
+                          <p className="truncate font-semibold text-slate-900 dark:text-white">
+                            {myProfile.realName}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="tabular-nums">{myProfile.followersCount}</span>{' '}
+                            {cCopy.followersLabel}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActiveSubScreen('profile');
+                            closeProfileMenu(false);
+                          }}
+                          className={`mt-1 flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                            activeSubScreen === 'profile'
+                              ? 'bg-krmu-gold-soft/70 font-semibold text-krmu-navy dark:bg-amber-500/20 dark:text-amber-200'
+                              : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <UserCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{cCopy.tabs.profile}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActiveSubScreen('notifications');
+                            closeProfileMenu(false);
+                          }}
+                          className={`mt-0.5 flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                            unreadNotifCount > 0
+                              ? 'bg-amber-50 font-bold text-krmu-navy hover:bg-amber-100/80 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25'
+                              : activeSubScreen === 'notifications'
+                                ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-800 dark:text-white'
+                                : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Bell
+                              className={`h-4 w-4 shrink-0 ${
+                                unreadNotifCount > 0
+                                  ? 'text-krmu-navy dark:text-krmu-gold'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>{cCopy.tabs.notifications}</span>
+                          </span>
+                          {unreadNotifCount > 0 && unreadNotifBadge && (
+                            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
+                              {unreadNotifBadge}
+                            </span>
+                          )}
+                        </button>
+
+                        <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            closeProfileMenu(false);
+                            onBackToHub();
+                          }}
+                          className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Home className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                          <span>{cCopy.backToHubMenu}</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
               <button
                 type="button"
                 onClick={() => void refreshCommunity()}
                 disabled={loading}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
                 <span>{cCopy.refresh}</span>
@@ -1438,7 +1774,7 @@ export function CampusCommunityView({
             </div>
           )}
 
-          {/* Primary Segmented Navigation */}
+          {/* Primary Segmented Navigation (Feed & Topics, People & Clubs, Groups, Moderation for moderator/admin only) */}
           <nav
             aria-label="Campus Community sections"
             className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3.5 dark:border-slate-800"
@@ -1448,18 +1784,10 @@ export function CampusCommunityView({
                 { id: 'feed', label: cCopy.tabs.feed },
                 { id: 'people', label: cCopy.tabs.people },
                 { id: 'groups', label: cCopy.tabs.groups },
-                {
-                  id: 'notifications',
-                  label:
-                    unreadNotificationsCount > 0
-                      ? `${cCopy.tabs.notifications} (${unreadNotificationsCount})`
-                      : cCopy.tabs.notifications,
-                },
-                { id: 'profile', label: cCopy.tabs.profile },
-                ...(isModeratorOrAdmin
+                ...(canSeeModerationTab
                   ? [
                       {
-                        id: 'moderation' as CommunityTab,
+                        id: 'moderation' as CommunityPrimaryTab,
                         label:
                           openReportsCount > 0
                             ? `${cCopy.tabs.moderation} (${openReportsCount})`
@@ -1467,22 +1795,28 @@ export function CampusCommunityView({
                       },
                     ]
                   : []),
-              ] as Array<{ id: CommunityTab; label: string }>
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                aria-current={activeTab === tab.id ? 'page' : undefined}
-                className={
-                  activeTab === tab.id
-                    ? 'min-h-[38px] rounded-xl bg-krmu-navy px-3.5 py-2 text-xs font-semibold text-white dark:bg-krmu-gold dark:text-slate-950'
-                    : 'min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-krmu-navy/40 hover:text-krmu-navy dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200'
-                }
-              >
-                {tab.label}
-              </button>
-            ))}
+              ] as Array<{ id: CommunityPrimaryTab; label: string }>
+            ).map((tab) => {
+              const isTabActive = activeSubScreen === null && activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveSubScreen(null);
+                    setActiveTab(tab.id);
+                  }}
+                  aria-current={isTabActive ? 'page' : undefined}
+                  className={
+                    isTabActive
+                      ? 'min-h-[38px] rounded-xl bg-krmu-navy px-3.5 py-2 text-xs font-semibold text-white dark:bg-krmu-gold dark:text-slate-950'
+                      : 'min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-krmu-navy/40 hover:text-krmu-navy dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200'
+                  }
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </nav>
         </header>
 
@@ -1521,7 +1855,7 @@ export function CampusCommunityView({
         {/* =================================================================
             TAB 1: FEED & TOPICS
            ================================================================= */}
-        {activeTab === 'feed' && (
+        {activeSubScreen === null && activeTab === 'feed' && (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             {/* Left Topic Sidebar */}
             <aside className="space-y-4 lg:col-span-4">
@@ -2216,7 +2550,7 @@ export function CampusCommunityView({
         {/* =================================================================
             TAB 2: PEOPLE & CLUBS
            ================================================================= */}
-        {activeTab === 'people' && (
+        {activeSubScreen === null && activeTab === 'people' && (
           <div className="space-y-4">
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -2517,7 +2851,7 @@ export function CampusCommunityView({
         {/* =================================================================
             TAB 3: GROUPS
            ================================================================= */}
-        {activeTab === 'groups' && snapshot && (
+        {activeSubScreen === null && activeTab === 'groups' && snapshot && (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             <div className="space-y-4 lg:col-span-7">
               <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
@@ -2849,231 +3183,227 @@ export function CampusCommunityView({
         )}
 
         {/* =================================================================
-            TAB 4: NOTIFICATIONS & SAFETY
+            SUB-SCREEN: NOTIFICATIONS (In-App Notifications + Notification Settings only)
            ================================================================= */}
-        {activeTab === 'notifications' && snapshot && (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Bell className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
-                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                    In-App Notifications
-                  </h3>
-                </div>
-                {unreadNotificationsCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void markAllCommunityNotificationsRead(
-                        snapshot.notifications.filter((n) => !n.read).map((n) => n.id),
-                      ).then(refreshCommunity)
-                    }
-                    className="text-xs font-semibold text-krmu-navy underline dark:text-krmu-gold"
-                  >
-                    Mark all read
-                  </button>
-                )}
-              </div>
-
-              {snapshot.notifications.length === 0 ? (
-                <p className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950">
-                  No notifications yet. Likes, replies, follows, group invites, and faculty verifications appear here.
-                </p>
-              ) : (
-                <ul className="space-y-2.5">
-                  {snapshot.notifications.map((n: CommunityNotificationDoc) => (
-                    <li
-                      key={n.id}
-                      className={`rounded-xl border p-3.5 text-xs ${
-                        n.read
-                          ? 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950'
-                          : 'border-krmu-navy/30 bg-krmu-gold-soft/40 dark:border-amber-500/35 dark:bg-amber-500/10'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <p className="font-medium text-slate-900 dark:text-white">
-                            {n.message}
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-slate-500">
-                            {n.type.replace('_', ' ')} · {formatDateShort(n.createdAtIso)}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          {n.type === 'group_invite' &&
-                            !myActiveGroupIds.has(n.targetId) && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleRespondInvite(n.targetId, true, n.id)
-                                  }
-                                  className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white"
-                                >
-                                  Accept
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleRespondInvite(n.targetId, false, n.id)
-                                  }
-                                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                                >
-                                  Decline
-                                </button>
-                              </>
-                            )}
-                          {!n.read && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void markCommunityNotificationRead(n.id).then(
-                                  refreshCommunity,
-                                )
-                              }
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                            >
-                              Mark read
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+        {activeSubScreen === 'notifications' && snapshot && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveSubScreen(null)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Back to {cCopy.tabs[activeTab]}</span>
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  disabled={creatingTestNotif}
+                  onClick={() => void handleAdminCreateTestNotification()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200"
+                >
+                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{creatingTestNotif ? 'Creating...' : cCopy.createTestNotification}</span>
+                </button>
               )}
-            </section>
+            </div>
 
-            {/* Notification Settings & Blocked / Muted Users */}
-            <div className="space-y-4 lg:col-span-5">
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                  Notification Settings
-                </h3>
-                <div className="mt-3 space-y-2.5 text-xs">
-                  {(
-                    [
-                      { key: 'likes', label: 'Post likes' },
-                      { key: 'replies', label: 'Replies to my posts' },
-                      { key: 'follows', label: 'New followers' },
-                      { key: 'groupInvites', label: 'Group invitations' },
-                    ] as Array<{
-                      key: keyof CommunityNotificationSettings;
-                      label: string;
-                    }>
-                  ).map((item) => (
-                    <label
-                      key={item.key}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 cursor-pointer dark:border-slate-800 dark:bg-slate-950"
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Bell className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
+                    <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                      {cCopy.tabs.notifications}
+                    </h3>
+                  </div>
+                  {(unreadNotifCount > 0 || notifItems.some((n) => !n.read)) && (
+                    <button
+                      type="button"
+                      disabled={notifMarkingAll}
+                      onClick={() => void handleMarkAllNotificationsRead()}
+                      className="text-xs font-semibold text-krmu-navy underline disabled:opacity-50 dark:text-krmu-gold"
                     >
-                      <span className="font-medium text-slate-800 dark:text-slate-200">
-                        {item.label}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={editNotifSettings[item.key]}
-                        onChange={(e) => {
-                          const next = {
-                            ...editNotifSettings,
-                            [item.key]: e.target.checked,
-                          };
-                          void handleSaveNotificationSettings(next);
-                        }}
-                        className="h-4 w-4 rounded border-slate-300 text-krmu-navy"
-                      />
-                    </label>
-                  ))}
+                      {notifMarkingAll ? 'Marking...' : cCopy.markAllRead}
+                    </button>
+                  )}
                 </div>
-              </section>
 
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                  Blocked &amp; Muted Accounts
-                </h3>
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  Blocked users cannot see or interact with each other anywhere in Campus Community.
-                </p>
+                {notifLoading ? (
+                  <p className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                    Loading notifications...
+                  </p>
+                ) : notifItems.length === 0 ? (
+                  <p className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                    {cCopy.noNotificationsYet}
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    <ul className="space-y-2.5">
+                      {notifItems.map((n) => (
+                        <li
+                          key={n.id}
+                          onClick={() => {
+                            if (!n.read) {
+                              void handleMarkSingleNotificationRead(n.id);
+                            }
+                          }}
+                          className={`rounded-xl border p-3.5 text-xs transition-colors ${
+                            n.read
+                              ? 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950'
+                              : 'cursor-pointer border-krmu-navy/30 border-l-4 border-l-krmu-gold bg-krmu-gold-soft/40 dark:border-amber-500/35 dark:border-l-krmu-gold dark:bg-amber-500/10'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="flex items-start gap-2">
+                              {!n.read && (
+                                <span
+                                  className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-rose-600"
+                                  aria-label="Unread notification"
+                                />
+                              )}
+                              <div>
+                                <p className="font-medium text-slate-900 dark:text-white">
+                                  {n.text}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-slate-500">
+                                  {n.type.replace(/_/g, ' ')} · {formatDateShort(n.createdAtIso)}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {n.type === 'group_invite' &&
+                                !myActiveGroupIds.has(n.targetId) && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void handleRespondInvite(n.targetId, true, n.id);
+                                      }}
+                                      className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                                    >
+                                      Accept
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void handleRespondInvite(n.targetId, false, n.id);
+                                      }}
+                                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                                    >
+                                      Decline
+                                    </button>
+                                  </>
+                                )}
+                              {!n.read && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleMarkSingleNotificationRead(n.id);
+                                  }}
+                                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                  Mark read
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
 
-                <div className="mt-3 space-y-3 text-xs">
-                  <div>
-                    <p className="font-semibold text-slate-700 dark:text-slate-200">
-                      Blocked ({snapshot.blocksByMe.length})
-                    </p>
-                    {snapshot.blocksByMe.length === 0 ? (
-                      <p className="mt-1 text-slate-500">No blocked users.</p>
-                    ) : (
-                      <ul className="mt-1.5 space-y-1.5">
-                        {snapshot.blocksByMe.map((b) => (
-                          <li
-                            key={b.id}
-                            className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800"
-                          >
-                            <span>{b.blockedName}</span>
-                            <button
-                              type="button"
-                              onClick={() => void handleUnblockUser(b.blockedProfileId)}
-                              className="font-semibold text-krmu-navy underline dark:text-krmu-gold"
-                            >
-                              Unblock
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
+                    {notifHasMore && (
+                      <div className="pt-1 text-center">
+                        <button
+                          type="button"
+                          disabled={notifLoadingMore}
+                          onClick={() => void loadMoreNotifications()}
+                          className="inline-flex min-h-[38px] items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          {notifLoadingMore ? 'Loading...' : cCopy.loadMore}
+                        </button>
+                      </div>
                     )}
                   </div>
-
-                  <div>
-                    <p className="font-semibold text-slate-700 dark:text-slate-200">
-                      Muted ({myProfile?.mutedUserIds.length ?? 0})
-                    </p>
-                    {!myProfile || myProfile.mutedUserIds.length === 0 ? (
-                      <p className="mt-1 text-slate-500">No muted users.</p>
-                    ) : (
-                      <ul className="mt-1.5 space-y-1.5">
-                        {myProfile.mutedUserIds.map((uid) => {
-                          const prof = profilesById.get(uid);
-                          return (
-                            <li
-                              key={uid}
-                              className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800"
-                            >
-                              <span>{prof?.realName || uid}</span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleToggleMute(uid, prof?.realName)
-                                }
-                                className="font-semibold text-krmu-navy underline dark:text-krmu-gold"
-                              >
-                                Unmute
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </div>
-                </div>
+                )}
               </section>
+
+              {/* Notification Settings */}
+              <div className="space-y-4 lg:col-span-5">
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    Notification Settings
+                  </h3>
+                  <div className="mt-3 space-y-2.5 text-xs">
+                    {(
+                      [
+                        { key: 'likes', label: 'Post likes' },
+                        { key: 'replies', label: 'Replies to my posts' },
+                        { key: 'follows', label: 'New followers' },
+                        { key: 'groupInvites', label: 'Group invitations' },
+                      ] as Array<{
+                        key: keyof CommunityNotificationSettings;
+                        label: string;
+                      }>
+                    ).map((item) => (
+                      <label
+                        key={item.key}
+                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 cursor-pointer dark:border-slate-800 dark:bg-slate-950"
+                      >
+                        <span className="font-medium text-slate-800 dark:text-slate-200">
+                          {item.label}
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={editNotifSettings[item.key]}
+                          onChange={(e) => {
+                            const next = {
+                              ...editNotifSettings,
+                              [item.key]: e.target.checked,
+                            };
+                            void handleSaveNotificationSettings(next);
+                          }}
+                          className="h-4 w-4 rounded border-slate-300 text-krmu-navy"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </section>
+              </div>
             </div>
           </div>
         )}
 
         {/* =================================================================
-            TAB 5: MY PROFILE & PRIVACY
+            SUB-SCREEN: MY PROFILE & PRIVACY (+ Safety and blocking)
            ================================================================= */}
-        {activeTab === 'profile' && myProfile && (
-          <form
-            onSubmit={(e) => void handleSaveProfile(e)}
-            className="grid grid-cols-1 gap-5 lg:grid-cols-12"
-          >
-            {/* Left Column: Profile Fields & Achievements */}
-            <div className="space-y-4 lg:col-span-7">
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                  Edit My Profile
-                </h3>
+        {activeSubScreen === 'profile' && myProfile && snapshot && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveSubScreen(null)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Back to {cCopy.tabs[activeTab]}</span>
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleSaveProfile(e)}
+              className="grid grid-cols-1 gap-5 lg:grid-cols-12"
+            >
+              {/* Left Column: Profile Fields & Achievements */}
+              <div className="space-y-4 lg:col-span-7">
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                  <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                    Edit My Profile
+                  </h3>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   Roll number: <span className="font-mono font-semibold">{myProfile.rollNumber}</span> · Account type:{' '}
                   <span className="capitalize font-semibold">{myProfile.accountType}</span>
@@ -3392,14 +3722,89 @@ export function CampusCommunityView({
                   </p>
                 </div>
               </section>
+
+              {/* Safety and blocking (Blocked & Muted Accounts) */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center gap-2">
+                  <Ban className="h-4 w-4 text-rose-700 dark:text-rose-400" />
+                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    {cCopy.safetyAndBlocking}
+                  </h3>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Blocked users cannot see or interact with each other anywhere in Campus Community.
+                </p>
+
+                <div className="mt-3 space-y-3 text-xs">
+                  <div>
+                    <p className="font-semibold text-slate-700 dark:text-slate-200">
+                      Blocked ({snapshot.blocksByMe.length})
+                    </p>
+                    {snapshot.blocksByMe.length === 0 ? (
+                      <p className="mt-1 text-slate-500">No blocked users.</p>
+                    ) : (
+                      <ul className="mt-1.5 space-y-1.5">
+                        {snapshot.blocksByMe.map((b) => (
+                          <li
+                            key={b.id}
+                            className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800"
+                          >
+                            <span>{b.blockedName}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleUnblockUser(b.blockedProfileId)}
+                              className="font-semibold text-krmu-navy underline dark:text-krmu-gold"
+                            >
+                              Unblock
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div>
+                    <p className="font-semibold text-slate-700 dark:text-slate-200">
+                      Muted ({myProfile.mutedUserIds.length})
+                    </p>
+                    {myProfile.mutedUserIds.length === 0 ? (
+                      <p className="mt-1 text-slate-500">No muted users.</p>
+                    ) : (
+                      <ul className="mt-1.5 space-y-1.5">
+                        {myProfile.mutedUserIds.map((uid) => {
+                          const prof = profilesById.get(uid);
+                          return (
+                            <li
+                              key={uid}
+                              className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800"
+                            >
+                              <span>{prof?.realName || uid}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleToggleMute(uid, prof?.realName)
+                                }
+                                className="font-semibold text-krmu-navy underline dark:text-krmu-gold"
+                              >
+                                Unmute
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              </section>
             </aside>
           </form>
+          </div>
         )}
 
         {/* =================================================================
-            TAB 6: MODERATION QUEUE & LOG (Staff / Moderators / Admin)
+            TAB 4: MODERATION QUEUE & LOG (Moderators & Admin only)
            ================================================================= */}
-        {activeTab === 'moderation' && isModeratorOrAdmin && snapshot && (
+        {activeSubScreen === null && activeTab === 'moderation' && canSeeModerationTab && snapshot && (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center gap-2">

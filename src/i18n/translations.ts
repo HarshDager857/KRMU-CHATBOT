@@ -392,6 +392,13 @@ export interface UiCopy {
         profile: string;
         moderation: string;
       };
+      backToHubMenu: string;
+      safetyAndBlocking: string;
+      followersLabel: string;
+      markAllRead: string;
+      loadMore: string;
+      noNotificationsYet: string;
+      createTestNotification: string;
     };
   };
 }
@@ -991,10 +998,18 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
           feed: 'Feed & Topics',
           people: 'People & Clubs',
           groups: 'Groups',
-          notifications: 'Notifications & Safety',
+          notifications: 'Notifications',
           profile: 'My Profile & Privacy',
           moderation: 'Moderation',
         },
+        backToHubMenu: 'Back to Hub',
+        safetyAndBlocking: 'Safety and blocking',
+        followersLabel: 'followers',
+        markAllRead: 'Mark all as read',
+        loadMore: 'Load more',
+        noNotificationsYet:
+          'No notifications yet. Likes, replies, follows, group invites, and faculty verifications appear here.',
+        createTestNotification: 'Create test notification',
       },
     },
   },
@@ -1592,10 +1607,18 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
           feed: 'फ़ीड और विषय',
           people: 'लोग और क्लब',
           groups: 'समूह (Groups)',
-          notifications: 'सूचनाएं और सुरक्षा',
+          notifications: 'सूचनाएं',
           profile: 'मेरी प्रोफ़ाइल और गोपनीयता',
           moderation: 'मॉडरेशन',
         },
+        backToHubMenu: 'हब पर लौटें',
+        safetyAndBlocking: 'सुरक्षा और ब्लॉकिंग',
+        followersLabel: 'फ़ॉलोअर्स',
+        markAllRead: 'सभी को पढ़ा हुआ चिह्नित करें',
+        loadMore: 'और लोड करें',
+        noNotificationsYet:
+          'अभी कोई सूचना नहीं है। लाइक, उत्तर, फ़ॉलो, समूह आमंत्रण और फ़ैकल्टी सत्यापन यहाँ दिखाई देते हैं।',
+        createTestNotification: 'परीक्षण सूचना बनाएं',
       },
     },
   },

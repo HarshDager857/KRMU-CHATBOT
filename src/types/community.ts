@@ -187,18 +187,29 @@ export interface CommunityTopicDoc {
   updatedAt?: unknown;
 }
 
+export type CommunityNotificationType =
+  | 'like'
+  | 'reply'
+  | 'follow'
+  | 'group_invite'
+  | 'faculty_verification';
+
+export type CommunitySubView = 'profile' | 'notifications' | null;
+
 export interface CommunityNotificationDoc {
-  id: string;
-  recipientUid: string;
+  type: CommunityNotificationType;
   actorUid: string;
   actorName: string;
-  type: 'like' | 'comment' | 'follow' | 'group_invite' | 'faculty_verify';
+  targetType: string;
   targetId: string;
-  message: string;
+  text: string;
   read: boolean;
-  createdAtIso: string;
   createdAt?: unknown;
-  updatedAt?: unknown;
+}
+
+export interface CommunityNotificationItem extends CommunityNotificationDoc {
+  id: string;
+  createdAtIso: string;
 }
 
 export interface CommunityBlockDoc {
@@ -268,7 +279,6 @@ export interface CommunitySnapshot {
   posts: CommunityPostDoc[];
   myLikes: CommunityLikeDoc[];
   topics: CommunityTopicDoc[];
-  notifications: CommunityNotificationDoc[];
   blocksByMe: CommunityBlockDoc[];
   blocksAgainstMe: CommunityBlockDoc[];
   reports: CommunityReportDoc[];

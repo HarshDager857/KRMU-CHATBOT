@@ -35,6 +35,7 @@ import {
 } from '../types/platform';
 import type { CsvRosterRowInput, RosterEntryDoc } from '../types/student';
 import type { TopicMetric } from '../utils/analytics';
+import type { DailyStatsDocument } from '../utils/dailyStatsSanitizer';
 import type { PdfKnowledgeHealthSummary } from '../utils/pdfCitations';
 import {
   ensureDemoRosterAndRecordsSeeded,
@@ -59,6 +60,7 @@ interface StaffPanelProps {
   unansweredQuestions: UnansweredQuestionEntry[];
   pdfHealth?: PdfKnowledgeHealthSummary | null;
   analyticsCounts?: AnalyticsCounts | null;
+  dailyStats?: DailyStatsDocument[];
   assessmentInsights?: StaffAssessmentInsights | null;
   currentUserRole?: PlatformRole | null;
   onOpenDemoScript?: () => void;
@@ -93,6 +95,7 @@ export function StaffPanel({
   unansweredQuestions,
   pdfHealth,
   analyticsCounts,
+  dailyStats = [],
   assessmentInsights,
   currentUserRole,
   onOpenDemoScript,
@@ -869,6 +872,50 @@ export function StaffPanel({
                     </p>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {dailyStats.length > 0 && (
+            <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 uppercase tracking-wide dark:text-slate-300">
+                  <BarChart3 className="h-3.5 w-3.5 text-krmu-navy dark:text-krmu-gold" />
+                  <span>Daily Stats (Firestore stats_daily · Zero PII)</span>
+                </p>
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  Last {dailyStats.length} day(s)
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[520px] text-left text-[11px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                      <th className="py-1.5 pr-3 font-semibold">Date</th>
+                      <th className="py-1.5 px-2 font-semibold">Chats</th>
+                      <th className="py-1.5 px-2 font-semibold">Messages</th>
+                      <th className="py-1.5 px-2 font-semibold">Escalations</th>
+                      <th className="py-1.5 px-2 font-semibold">Eligibility</th>
+                      <th className="py-1.5 px-2 font-semibold">Assessments</th>
+                      <th className="py-1.5 pl-2 font-semibold">Community Posts</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {dailyStats.slice(0, 7).map((day) => (
+                      <tr key={day.date} className="tabular-nums">
+                        <td className="py-1.5 pr-3 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                          {day.date}
+                        </td>
+                        <td className="py-1.5 px-2">{day.totals.chat_started ?? 0}</td>
+                        <td className="py-1.5 px-2">{day.totals.message_sent ?? 0}</td>
+                        <td className="py-1.5 px-2">{day.totals.escalation_created ?? 0}</td>
+                        <td className="py-1.5 px-2">{day.totals.eligibility_check_run ?? 0}</td>
+                        <td className="py-1.5 px-2">{day.totals.assessment_completed ?? 0}</td>
+                        <td className="py-1.5 pl-2">{day.totals.community_posts ?? 0}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}

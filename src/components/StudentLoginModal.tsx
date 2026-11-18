@@ -350,8 +350,8 @@ export function StudentLoginModal({
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300">
                 {isVerifiedState
-                  ? 'Your account is verified for Student Dashboard and Campus Community.'
-                  : 'Required once per account to open Student Dashboard and Campus Community.'}
+                  ? 'Your account is verified (Demo-grade verification) for Student Dashboard and Campus Community.'
+                  : 'Demo-grade verification required once per account to open Student Dashboard and Campus Community.'}
               </p>
             </div>
           </div>

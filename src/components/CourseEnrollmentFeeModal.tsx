@@ -227,8 +227,8 @@ export function CourseEnrollmentFeeModal({
                 Course Selection &amp; Demo Fee
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Choose your course and confirm the demo fee to receive a server-issued roll
-                number on your signed-in email.
+                Demo-grade verification: choose your course and confirm the demo fee to receive a
+                roll number on your signed-in email.
               </p>
             </div>
           </div>

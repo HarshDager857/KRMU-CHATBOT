@@ -5,10 +5,12 @@ import {
   HELPLINE_NUMBER,
   PROGRAMME_OPTIONS,
 } from '../config/helpdeskConfig';
-import { auth } from '../firebase';
 import type { UiCopy } from '../i18n/translations';
 import type { EscalationRecord } from '../types/chat';
-import { logAnalyticsEvent } from '../utils/platformFirebase';
+import {
+  createEscalationInFirestore,
+  logAnalyticsEvent,
+} from '../utils/platformFirebase';
 
 interface EscalationCardProps {
   messageId: string;
@@ -169,44 +171,23 @@ export function EscalationCard({
         }
       }
 
-      let idToken: string | null = null;
-      if (auth.currentUser) {
-        try {
-          idToken = await auth.currentUser.getIdToken();
-        } catch {
-          idToken = null;
-        }
-      }
-
-      const response = await fetch('/api/escalations', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-        },
-        body: JSON.stringify({
-          name: trimmedName,
-          phone: validIndianPhone,
-          email: trimmedEmail,
-          programme: combinedProgramme,
-          query: trimmedQuery,
-          ...(trimmedSituation ? { situation: trimmedSituation } : {}),
-          ...(trimmedCategory ? { category: trimmedCategory } : {}),
-          webhookSent,
-        }),
+      const createdEscalation = await createEscalationInFirestore({
+        name: trimmedName,
+        phone: validIndianPhone,
+        email: trimmedEmail,
+        programme: combinedProgramme,
+        query: trimmedQuery,
+        ...(trimmedSituation ? { situation: trimmedSituation } : {}),
+        ...(trimmedCategory ? { category: trimmedCategory } : {}),
+        webhookSent,
       });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || 'Could not submit your request.');
-      }
 
       void logAnalyticsEvent('escalation_created', {
         module: 'admission_helpdesk',
         label: trimmedCategory || 'General',
       });
 
-      onSubmitSuccess(messageId, data.escalation as EscalationRecord);
+      onSubmitSuccess(messageId, createdEscalation);
     } catch (err) {
       setError(
         err instanceof Error

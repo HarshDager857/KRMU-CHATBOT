@@ -36,7 +36,6 @@ import {
 } from '../assessment/narrativeValidation';
 import type { CareerFitAssessmentResult } from '../assessment/scoring';
 import { GOOGLE_SHEET_WEBHOOK_URL, HELPLINE_NUMBER } from '../config/helpdeskConfig';
-import { auth } from '../firebase';
 import type {
   AgeAttestation,
   AptitudeReviewExplanation,
@@ -45,6 +44,7 @@ import type {
 } from '../types/platform';
 import {
   PARENT_SHARE_LOCAL_KEYS,
+  createEscalationInFirestore,
   createParentShareLink,
   logAnalyticsEvent,
   revokeParentShareLink,
@@ -483,28 +483,16 @@ export function AssessmentReportView({
         }
       }
 
-      const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
-      const resp = await fetch('/api/escalations', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-        },
-        body: JSON.stringify({
-          name: cleanName,
-          phone: validPhone,
-          email: counsellorEmail.trim(),
-          programme: topProg,
-          category: 'Career-Fit Assessment',
-          situation: 'Report Counsellor Review',
-          query: compactSummary,
-          webhookSent,
-        }),
+      await createEscalationInFirestore({
+        name: cleanName,
+        phone: validPhone,
+        email: counsellorEmail.trim(),
+        programme: topProg,
+        category: 'Career-Fit Assessment',
+        situation: 'Report Counsellor Review',
+        query: compactSummary,
+        webhookSent,
       });
-
-      if (!resp.ok) {
-        throw new Error('Failed to create escalation');
-      }
 
       void logAnalyticsEvent('escalation_created', {
         module: 'career_assessment',

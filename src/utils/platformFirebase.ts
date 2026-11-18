@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   orderBy,
   query,
   serverTimestamp,
@@ -41,15 +42,23 @@ import {
   DEMO_ROSTER_ENTRIES,
   DEMO_STUDENT_RECORDS,
   buildDefaultStudentRecordFromRoster,
+  buildEnrolledStudentRecord,
 } from '../data/demoStudents';
 import type {
   CsvRosterRowInput,
+  EnrollmentRecordDoc,
   RosterEntryDoc,
   ServiceTicketType,
   StudentLinkDoc,
   StudentRecordDoc,
   StudentServiceTicketDoc,
 } from '../types/student';
+import { PROGRAMME_CATALOG, type ProgrammeCatalogItem } from './programmeCatalog';
+import { trackDailyStat } from './dailyStatsClient';
+import {
+  createEmptyDailyStatsDocument,
+  type DailyStatsDocument,
+} from './dailyStatsSanitizer';
 
 const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
   'harshdager857@gmail.com',
@@ -759,8 +768,114 @@ export async function revokeParentShareLink(
 }
 
 // ---------------------------------------------------------------------------
-// Escalations (Staff / Admin Direct Firestore Access)
+// Escalations & Daily Stats (Client-Side Direct Firestore Access)
 // ---------------------------------------------------------------------------
+
+export async function createEscalationInFirestore(params: {
+  name: string;
+  phone: string;
+  email: string;
+  programme: string;
+  query: string;
+  situation?: string;
+  category?: string;
+  webhookSent: boolean;
+}): Promise<EscalationRecord> {
+  const cleanName = params.name.trim().slice(0, 120);
+  const cleanPhone = params.phone.trim().slice(0, 16);
+  const cleanEmail = params.email.trim().slice(0, 254);
+  const cleanProgramme = (params.programme.trim() || 'General Enquiry').slice(0, 160);
+  const cleanQuery = params.query.trim().slice(0, 1000);
+  const cleanSituation = params.situation?.trim().slice(0, 260) || '';
+  const cleanCategory = params.category?.trim().slice(0, 80) || '';
+
+  if (!cleanName || cleanPhone.length < 10 || !cleanQuery) {
+    throw new Error('Valid name, 10-digit phone number, and query are required.');
+  }
+
+  const fbUser = auth.currentUser;
+  const uid = fbUser && fbUser.emailVerified ? fbUser.uid : null;
+  const randHex = Array.from(crypto.getRandomValues(new Uint8Array(2)))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+  const id = `ESC-${Date.now().toString(36).toUpperCase()}-${randHex}`;
+  const createdAtIso = new Date().toISOString();
+
+  const firestoreDoc: Record<string, unknown> = {
+    id,
+    userId: uid,
+    name: cleanName,
+    phone: cleanPhone,
+    email: cleanEmail,
+    programme: cleanProgramme,
+    query: cleanQuery,
+    status: 'Pending',
+    webhookSent: Boolean(params.webhookSent),
+    createdAtIso,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (cleanSituation) firestoreDoc.situation = cleanSituation;
+  if (cleanCategory) firestoreDoc.category = cleanCategory;
+
+  try {
+    await setDoc(doc(db, 'escalations', id), firestoreDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `escalations/${id}`);
+  }
+
+  trackDailyStat('escalation_created', {
+    category: cleanCategory || 'general',
+  });
+
+  return {
+    id,
+    name: cleanName,
+    phone: cleanPhone,
+    email: cleanEmail,
+    programme: cleanProgramme,
+    query: cleanQuery,
+    ...(cleanSituation ? { situation: cleanSituation } : {}),
+    ...(cleanCategory ? { category: cleanCategory } : {}),
+    createdAt: createdAtIso,
+    status: 'Pending',
+    webhookSent: Boolean(params.webhookSent),
+  };
+}
+
+export async function fetchStaffDailyStatsFromFirestore(
+  maxDays = 14,
+): Promise<DailyStatsDocument[]> {
+  try {
+    const q = query(
+      collection(db, 'stats_daily'),
+      orderBy('date', 'desc'),
+      limit(Math.max(1, Math.min(30, maxDays))),
+    );
+    const snap = await getDocs(q);
+    const results: DailyStatsDocument[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as Partial<DailyStatsDocument>;
+      const dateKey = typeof data.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.date)
+        ? data.date
+        : docSnap.id;
+      const base = createEmptyDailyStatsDocument(dateKey);
+      results.push({
+        ...base,
+        ...data,
+        date: dateKey,
+        totals: { ...base.totals, ...(data.totals ?? {}) },
+      });
+    });
+    return results;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return [];
+    }
+    handleFirestoreError(error, OperationType.LIST, 'stats_daily');
+  }
+}
 
 export async function fetchStaffEscalationsFromFirestore(): Promise<EscalationRecord[]> {
   try {
@@ -852,17 +967,12 @@ export async function deleteMyAccountAndData(uid: string): Promise<void> {
   const fbUser = auth.currentUser;
   if (fbUser && fbUser.uid === uid) {
     try {
-      const idToken = await fbUser.getIdToken();
-      await fetch('/api/portal/unlink', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-      });
+      await unlinkStudentAccount(uid, null);
     } catch {
-      // Non-fatal if portal unlink endpoint is unavailable
+      // Continue deleting remaining user-scoped documents
     }
   }
+  await safeDeleteDoc('enrollments', uid).catch(() => {});
 
   await safeDeleteDoc('student_profiles', uid);
   await safeDeleteDoc('trackers', uid);
@@ -1133,46 +1243,60 @@ export async function linkGoogleAccountToRollNumber(params: {
 }
 
 export async function unlinkStudentAccount(
-  _uid: string,
-  _currentLink?: StudentLinkDoc | null,
+  uid: string,
+  currentLink?: StudentLinkDoc | null,
 ): Promise<void> {
   writeCachedStudentLink(null);
   const fbUser = auth.currentUser;
-  if (!fbUser) return;
-  const idToken = await fbUser.getIdToken();
-  const resp = await fetch('/api/portal/unlink', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-    },
-  });
-  if (!resp.ok) {
-    const body = (await resp.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error || 'Unable to unlink student account.');
+  const targetUid = fbUser?.uid || uid;
+  if (!targetUid) return;
+
+  let rollNumber = currentLink?.rollNumber || null;
+  if (!rollNumber) {
+    try {
+      const linkSnap = await getDoc(doc(db, 'student_links', targetUid));
+      if (linkSnap.exists()) {
+        const data = linkSnap.data() as Partial<StudentLinkDoc>;
+        if (typeof data.rollNumber === 'string' && data.rollNumber) {
+          rollNumber = data.rollNumber;
+        }
+      }
+    } catch {
+      // Ignore read failure when unlinking
+    }
   }
+
+  const tasks: Promise<unknown>[] = [
+    deleteDoc(doc(db, 'student_links', targetUid)).catch(() => {}),
+    updateDoc(doc(db, 'users', targetUid), {
+      portalUnlocked: false,
+      enrolledRollNumber: null,
+      portalUnlockedAtIso: null,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {}),
+    updateDoc(doc(db, 'enrollments', targetUid), {
+      verified: false,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {}),
+  ];
+
+  if (rollNumber && !rollNumber.startsWith('DEMO-')) {
+    tasks.push(
+      updateDoc(doc(db, 'roster', rollNumber), {
+        linkedUid: null,
+        linkedEmail: null,
+        linkedAtIso: null,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {}),
+    );
+  }
+
+  await Promise.all(tasks);
 }
 
 export async function loadOwnStudentRecord(
   rollNumber: string,
 ): Promise<StudentRecordDoc | null> {
-  const fbUser = auth.currentUser;
-  if (fbUser) {
-    try {
-      const idToken = await fbUser.getIdToken();
-      const resp = await fetch('/api/portal/record', {
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-      });
-      if (resp.ok) {
-        const json = (await resp.json()) as { record?: StudentRecordDoc | null };
-        if (json.record) return json.record;
-      }
-    } catch {
-      // Fallback to direct Firestore read below
-    }
-  }
-
   const normalizedRoll = rollNumber.trim().toUpperCase();
   if (!normalizedRoll) return null;
   const path = `student_records/${normalizedRoll}`;
@@ -1479,36 +1603,20 @@ export async function uploadRosterCsvBatchToFirestore(
     }
   }
 
-  let serverSynced = false;
-  const fbUser = auth.currentUser;
-  if (fbUser) {
-    try {
-      const idToken = await fbUser.getIdToken();
-      const resp = await fetch('/api/student-auth/roster-sync', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ rows }),
-      });
-      if (resp.ok) {
-        serverSynced = true;
-        if (!firestoreSynced) {
-          uploadedCount = rows.length;
-        }
-      }
-    } catch {
-      // Ignore server sync error
-    }
-  }
-
-  return { uploadedCount, firestoreSynced, serverSynced };
+  return { uploadedCount, firestoreSynced, serverSynced: false };
 }
 
 // ---------------------------------------------------------------------------
-// Server-Enforced Portal Unlock, Enrollment & Course Selection API
+// Demo-grade verification: Client-Side Portal Unlock, Enrollment & Course Selection
+// (Starter Tier compatible — no firebase-admin; Gmail sent directly via OAuth token)
 // ---------------------------------------------------------------------------
+
+const PORTAL_CODE_EXPIRY_MS = 24 * 60 * 60 * 1000;
+const PORTAL_RESEND_COOLDOWN_MS = 60 * 1000;
+const PORTAL_RESEND_WINDOW_MS = 60 * 60 * 1000;
+const PORTAL_MAX_RESENDS_PER_HOUR = 3;
+const PORTAL_MAX_ATTEMPTS = 5;
+const PORTAL_LOCKOUT_MS = 10 * 60 * 1000;
 
 export interface PortalApiErrorBody {
   error?: string;
@@ -1584,92 +1692,823 @@ export interface PortalChangeCourseResponse {
   record: StudentRecordDoc | null;
 }
 
-async function callPortalApi<T>(
-  path: string,
-  options: {
-    method: 'GET' | 'POST';
-    body?: Record<string, unknown>;
-    gmailAccessToken?: string;
-    fallbackError: string;
-  },
-): Promise<T> {
+function maskEmailAddress(email: string): string {
+  const clean = email.trim();
+  const atIndex = clean.indexOf('@');
+  if (atIndex <= 0 || atIndex === clean.length - 1) {
+    return 'your Google email';
+  }
+  const local = clean.slice(0, atIndex);
+  const domain = clean.slice(atIndex + 1);
+  return `${local[0]}***@${domain}`;
+}
+
+function isPrivilegedPortalRole(role?: PlatformRole | null): boolean {
+  return role === 'admin' || role === 'staff' || role === 'moderator';
+}
+
+function findProgrammeById(courseId: string): ProgrammeCatalogItem | null {
+  const clean = courseId.trim().toLowerCase();
+  return PROGRAMME_CATALOG.find((p) => p.id.toLowerCase() === clean) ?? null;
+}
+
+function generateClientNumericRollNumber(): string {
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  const sixDigits = 100000 + (bytes[0] % 900000);
+  return `2026${sixDigits}`;
+}
+
+function generateSaltHexClient(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function hashRollNumberWithSaltClient(
+  uid: string,
+  salt: string,
+  rollNumber: string,
+): Promise<string> {
+  const data = new TextEncoder().encode(`${uid}:${salt}:${rollNumber}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function encodeBase64UrlUtf8(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function sanitizeMailHeader(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
+async function sendRollNumberEmailDirectViaGmailApi(params: {
+  accessToken: string;
+  toEmail: string;
+  studentName: string;
+  programmeName: string;
+  annualFeeInr: number;
+  receiptRef: string;
+  numericRollNumber: string;
+  isResend?: boolean;
+}): Promise<void> {
+  const cleanToken = params.accessToken.trim();
+  if (!cleanToken) {
+    throw new PortalApiError(
+      401,
+      {
+        code: 'GMAIL_PERMISSION_REQUIRED',
+        error: 'Gmail sending permission is required so we can email your roll number to your Google inbox.',
+      },
+      'Gmail sending permission is required.',
+    );
+  }
+
+  const toEmail = sanitizeMailHeader(params.toEmail);
+  if (!toEmail || !toEmail.includes('@')) {
+    throw new PortalApiError(
+      400,
+      {
+        code: 'INVALID_VERIFIED_EMAIL',
+        error: 'Your signed-in Google account does not have a verified email address.',
+      },
+      'Missing verified email address.',
+    );
+  }
+
+  const formattedFee = `Rs. ${Math.max(0, Math.round(params.annualFeeInr || 0)).toLocaleString('en-IN')}`;
+  const cleanName = sanitizeMailHeader(params.studentName || 'Student');
+  const cleanProgramme = sanitizeMailHeader(params.programmeName);
+  const cleanRoll = sanitizeMailHeader(params.numericRollNumber);
+  const cleanRef = sanitizeMailHeader(params.receiptRef);
+
+  const subject = `${params.isResend ? '[Resent] ' : ''}KRMU Roll Number & Portal Unlock Code (Demo-grade verification): ${cleanRoll}`;
+
+  const bodyLines = [
+    `Hello ${cleanName},`,
+    '',
+    params.isResend
+      ? 'Here is your freshly generated KRMU numeric roll number & portal unlock code (Demo-grade verification, valid for 24 hours):'
+      : 'Your course selection and demo fee confirmation at K.R. Mangalam University (KRMU Campus Platform · Demo-grade verification) are complete.',
+    '',
+    '====================================================',
+    `NUMERIC ROLL NUMBER / UNLOCK CODE: ${cleanRoll}`,
+    '====================================================',
+    '',
+    'Demo Fee Summary (Demo-grade verification · No real payment):',
+    `- Selected Programme: ${cleanProgramme}`,
+    `- Reference Annual Fee: ${formattedFee}`,
+    `- Demo Reference ID: ${cleanRef}`,
+    `- Verified Account Email: ${toEmail}`,
+    '',
+    'How to unlock Student Dashboard & Campus Community:',
+    '1. Return to the KRMU Campus Platform Hub.',
+    '2. Click Student Dashboard or Campus Community.',
+    `3. Enter your roll number (${cleanRoll}) in the unlock popup.`,
+    '',
+    'This code expires in 24 hours. Please confirm official admission details with the KRMU admissions office.',
+    '',
+    'Warm regards,',
+    'Kavya · KRMU Campus Platform Helpdesk',
+  ];
+
+  const mimeMessage = [
+    `From: ${toEmail}`,
+    `To: ${toEmail}`,
+    `Subject: ${subject}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    bodyLines.join('\r\n'),
+  ].join('\r\n');
+
+  const raw = encodeBase64UrlUtf8(mimeMessage);
+  const response = await fetch(
+    'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cleanToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ raw }),
+    },
+  );
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    if (response.status === 401 || response.status === 403) {
+      throw new PortalApiError(
+        401,
+        {
+          code: 'GMAIL_PERMISSION_REQUIRED',
+          error: 'Please grant Gmail sending permission when prompted by Google so we can email your roll number.',
+        },
+        'Gmail sending permission is required.',
+      );
+    }
+    throw new PortalApiError(
+      502,
+      {
+        code: 'EMAIL_DELIVERY_FAILED',
+        error: `Gmail API returned HTTP ${response.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`,
+      },
+      'Unable to send roll number email via Gmail.',
+    );
+  }
+}
+
+function buildPortalStatusSummary(
+  email: string,
+  enrollment: EnrollmentRecordDoc | null,
+  portalUnlocked: boolean,
+  enrolledRollNumber: string | null,
+  nowMs: number = Date.now(),
+): EnrollmentStatusSummary {
+  const maskedEmail = maskEmailAddress(email);
+  const codeIssued = Boolean(enrollment && enrollment.rollNumberHash);
+
+  const lastSentMs = enrollment?.lastSentAtIso ? Date.parse(enrollment.lastSentAtIso) : 0;
+  const cooldownRemainingSeconds =
+    lastSentMs > 0
+      ? Math.max(0, Math.ceil((lastSentMs + PORTAL_RESEND_COOLDOWN_MS - nowMs) / 1000))
+      : 0;
+
+  const freshResends = (enrollment?.resendTimestampsIso ?? []).filter((iso) => {
+    const ts = Date.parse(iso);
+    return Number.isFinite(ts) && nowMs - ts < PORTAL_RESEND_WINDOW_MS;
+  });
+  const resendsRemainingThisHour = Math.max(
+    0,
+    PORTAL_MAX_RESENDS_PER_HOUR - freshResends.length,
+  );
+
+  const lockedUntilMs = enrollment?.lockedUntilIso ? Date.parse(enrollment.lockedUntilIso) : 0;
+  const isLockedOut = Number.isFinite(lockedUntilMs) && lockedUntilMs > nowMs;
+  const lockoutRemainingSeconds = isLockedOut
+    ? Math.max(1, Math.ceil((lockedUntilMs - nowMs) / 1000))
+    : 0;
+
+  const attemptsUsed = isLockedOut
+    ? PORTAL_MAX_ATTEMPTS
+    : lockedUntilMs > 0 && lockedUntilMs <= nowMs
+      ? 0
+      : Math.max(0, enrollment?.attemptsUsed ?? 0);
+  const attemptsRemaining = Math.max(0, PORTAL_MAX_ATTEMPTS - attemptsUsed);
+
+  const expiresMs = enrollment?.expiresAtIso ? Date.parse(enrollment.expiresAtIso) : 0;
+  const isExpired = Boolean(
+    codeIssued && Number.isFinite(expiresMs) && expiresMs > 0 && expiresMs <= nowMs,
+  );
+
+  return {
+    portalUnlocked,
+    codeIssued,
+    maskedEmail,
+    selectedCourseId: enrollment?.selectedCourseId || null,
+    selectedProgrammeName: enrollment?.selectedProgrammeName || null,
+    annualFeeInr: enrollment?.annualFeeInr || 0,
+    isExpired,
+    expiresAtIso: enrollment?.expiresAtIso || null,
+    cooldownRemainingSeconds,
+    resendsRemainingThisHour,
+    attemptsRemaining,
+    isLockedOut,
+    lockedUntilIso:
+      isLockedOut && enrollment?.lockedUntilIso ? enrollment.lockedUntilIso : null,
+    lockoutRemainingSeconds,
+    enrolledRollNumber: portalUnlocked ? enrolledRollNumber : null,
+  };
+}
+
+function requireSignedInPortalUser(): {
+  uid: string;
+  email: string;
+  displayName: string;
+} {
   const fbUser = auth.currentUser;
-  if (!fbUser) {
+  if (!fbUser || !fbUser.email) {
     throw new PortalApiError(
       401,
       { code: 'AUTH_REQUIRED', error: 'Please sign in with Google first.' },
       'Please sign in with Google first.',
     );
   }
-
-  const idToken = await fbUser.getIdToken();
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${idToken}`,
+  return {
+    uid: fbUser.uid,
+    email: fbUser.email,
+    displayName: fbUser.displayName || fbUser.email,
   };
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.gmailAccessToken) {
-    headers['X-Gmail-Access-Token'] = options.gmailAccessToken;
+}
+
+async function resolveDemoGradePortalState(uid: string, email: string): Promise<{
+  role: PlatformRole;
+  userDoc: UserAccountRecord | null;
+  enrollment: EnrollmentRecordDoc | null;
+  link: StudentLinkDoc | null;
+  portalUnlocked: boolean;
+  enrolledRollNumber: string | null;
+}> {
+  const [userSnap, enrollmentSnap, linkSnap] = await Promise.all([
+    getDoc(doc(db, 'users', uid)).catch(() => null),
+    getDoc(doc(db, 'enrollments', uid)).catch(() => null),
+    getDoc(doc(db, 'student_links', uid)).catch(() => null),
+  ]);
+
+  const userDoc = userSnap?.exists() ? (userSnap.data() as UserAccountRecord) : null;
+  const enrollment = enrollmentSnap?.exists()
+    ? (enrollmentSnap.data() as EnrollmentRecordDoc)
+    : null;
+  const link = linkSnap?.exists() ? (linkSnap.data() as StudentLinkDoc) : null;
+
+  let role: PlatformRole = 'applicant';
+  if (isBootstrappedAdminEmail(email)) {
+    role = 'admin';
+  } else if (userDoc?.role) {
+    role = userDoc.role;
   }
 
-  const resp = await fetch(path, {
-    method: options.method,
-    headers,
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
+  const enrolledRollNumber = link?.rollNumber || userDoc?.enrolledRollNumber || null;
+  const portalUnlocked = Boolean(
+    enrolledRollNumber && (Boolean(link?.rollNumber) || Boolean(userDoc?.portalUnlocked)),
+  );
 
-  const payload = (await resp.json().catch(() => ({}))) as PortalApiErrorBody & T;
-  if (!resp.ok) {
-    throw new PortalApiError(resp.status, payload, options.fallbackError);
-  }
-  return payload;
+  return {
+    role,
+    userDoc,
+    enrollment,
+    link,
+    portalUnlocked,
+    enrolledRollNumber,
+  };
 }
 
 export async function fetchPortalStatus(): Promise<PortalStatusResponse> {
-  const result = await callPortalApi<PortalStatusResponse>('/api/portal/status', {
-    method: 'GET',
-    fallbackError: 'Unable to check portal unlock status right now.',
-  });
-  if (result.link) {
-    writeCachedStudentLink(result.link);
+  const user = requireSignedInPortalUser();
+  const state = await resolveDemoGradePortalState(user.uid, user.email);
+  const isPrivilegedBypass = isPrivilegedPortalRole(state.role);
+  const status = buildPortalStatusSummary(
+    user.email,
+    state.enrollment,
+    state.portalUnlocked,
+    state.enrolledRollNumber,
+  );
+
+  let record: StudentRecordDoc | null = null;
+  if (state.portalUnlocked && state.enrolledRollNumber && !isPrivilegedBypass) {
+    record = await loadOwnStudentRecord(state.enrolledRollNumber);
+    if (!record && state.enrollment) {
+      record = buildEnrolledStudentRecord({
+        rollNumber: state.enrolledRollNumber,
+        name: user.displayName || state.enrollment.displayName || 'KRMU Student',
+        programme: state.enrollment.selectedProgrammeName,
+        annualFeeInr: state.enrollment.annualFeeInr,
+        paymentMode: state.enrollment.paymentMode || 'Demo fee (No real payment)',
+        paymentRef:
+          state.enrollment.paymentRef || `DEMO-${state.enrolledRollNumber.slice(-6)}`,
+        issuedAtIso: state.enrollment.issuedAtIso || new Date().toISOString(),
+      }) as StudentRecordDoc;
+    }
   }
-  return result;
+
+  const effectiveLink = isPrivilegedBypass ? null : state.link;
+  if (effectiveLink) {
+    writeCachedStudentLink(effectiveLink);
+  } else {
+    writeCachedStudentLink(null);
+  }
+
+  return {
+    status,
+    isPrivilegedBypass,
+    role: state.role,
+    link: effectiveLink,
+    record,
+  };
 }
 
 export async function enrollInPortalCourse(
   selectedCourseId: string,
   gmailAccessToken: string,
 ): Promise<PortalEnrollResponse> {
-  return callPortalApi<PortalEnrollResponse>('/api/portal/enroll', {
-    method: 'POST',
-    body: { selectedCourseId },
-    gmailAccessToken,
-    fallbackError: 'Unable to complete demo fee enrollment and email your roll number.',
+  const user = requireSignedInPortalUser();
+  const course = findProgrammeById(selectedCourseId);
+  if (!course) {
+    throw new PortalApiError(
+      400,
+      {
+        code: 'INVALID_COURSE',
+        error: 'Please select a valid KRMU programme before confirming enrollment.',
+      },
+      'Please select a valid KRMU programme.',
+    );
+  }
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresAtIso = new Date(nowMs + PORTAL_CODE_EXPIRY_MS).toISOString();
+
+  const rollNumber = generateClientNumericRollNumber();
+  const codeSalt = generateSaltHexClient();
+  const rollNumberHash = await hashRollNumberWithSaltClient(
+    user.uid,
+    codeSalt,
+    rollNumber,
+  );
+  const paymentRef = `DEMO-${Date.now().toString(36).slice(-6).toUpperCase()}`;
+
+  await sendRollNumberEmailDirectViaGmailApi({
+    accessToken: gmailAccessToken,
+    toEmail: user.email,
+    studentName: user.displayName,
+    programmeName: course.name,
+    annualFeeInr: course.feePerYear,
+    receiptRef: paymentRef,
+    numericRollNumber: rollNumber,
+    isResend: false,
   });
+
+  const existingSnap = await getDoc(doc(db, 'enrollments', user.uid)).catch(() => null);
+  const existingEnrollment = existingSnap?.exists()
+    ? (existingSnap.data() as EnrollmentRecordDoc)
+    : null;
+  const prevResends = (existingEnrollment?.resendTimestampsIso ?? []).filter((iso) => {
+    const ts = Date.parse(iso);
+    return Number.isFinite(ts) && nowMs - ts < PORTAL_RESEND_WINDOW_MS;
+  });
+
+  const enrollmentDoc: EnrollmentRecordDoc = {
+    userId: user.uid,
+    email: user.email.slice(0, 254),
+    displayName: (user.displayName || user.email || 'KRMU Student').slice(0, 120),
+    selectedCourseId: course.id.slice(0, 120),
+    selectedProgrammeName: course.name.slice(0, 160),
+    annualFeeInr: Math.max(0, Math.round(course.feePerYear || 0)),
+    paymentMode: 'Demo fee (No real payment)',
+    paymentRef,
+    rollNumberHash,
+    codeSalt,
+    feeStatus: 'simulated_paid',
+    issuedAtIso: nowIso,
+    expiresAtIso,
+    lastSentAtIso: nowIso,
+    attemptsUsed: 0,
+    lockedUntilIso: '',
+    resendTimestampsIso: prevResends,
+    verified: false,
+  };
+
+  try {
+    if (existingSnap?.exists()) {
+      await updateDoc(doc(db, 'enrollments', user.uid), {
+        ...enrollmentDoc,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'enrollments', user.uid), {
+        ...enrollmentDoc,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `enrollments/${user.uid}`);
+  }
+
+  await Promise.all([
+    updateDoc(doc(db, 'users', user.uid), {
+      portalUnlocked: false,
+      enrolledRollNumber: null,
+      portalUnlockedAtIso: null,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {}),
+    deleteDoc(doc(db, 'student_links', user.uid)).catch(() => {}),
+  ]);
+  writeCachedStudentLink(null);
+
+  const status = buildPortalStatusSummary(user.email, enrollmentDoc, false, null, nowMs);
+
+  return {
+    ok: true,
+    emailSent: true,
+    deliveryMethod: 'gmail_oauth',
+    maskedEmail: status.maskedEmail,
+    programmeName: course.name,
+    issuedAtIso: nowIso,
+    status,
+  };
 }
 
 export async function resendPortalCode(
   gmailAccessToken: string,
 ): Promise<PortalResendResponse> {
-  return callPortalApi<PortalResendResponse>('/api/portal/resend', {
-    method: 'POST',
-    body: {},
-    gmailAccessToken,
-    fallbackError: 'Unable to resend your roll number right now.',
+  const user = requireSignedInPortalUser();
+  const state = await resolveDemoGradePortalState(user.uid, user.email);
+  const existing = state.enrollment;
+  if (!existing || !existing.rollNumberHash) {
+    throw new PortalApiError(
+      400,
+      {
+        code: 'NO_ENROLLMENT',
+        error: 'Please choose your course first so we can generate and email your roll number.',
+      },
+      'Please choose your course first.',
+    );
+  }
+  if (state.portalUnlocked) {
+    throw new PortalApiError(
+      400,
+      { code: 'ALREADY_UNLOCKED', error: 'Your portal is already unlocked.' },
+      'Your portal is already unlocked.',
+    );
+  }
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const lastSentMs = existing.lastSentAtIso ? Date.parse(existing.lastSentAtIso) : 0;
+  const cooldownLeft =
+    lastSentMs > 0
+      ? Math.ceil((lastSentMs + PORTAL_RESEND_COOLDOWN_MS - nowMs) / 1000)
+      : 0;
+  if (cooldownLeft > 0) {
+    throw new PortalApiError(
+      429,
+      {
+        code: 'RESEND_COOLDOWN',
+        error: `Please wait ${cooldownLeft}s before requesting another code.`,
+        cooldownRemainingSeconds: cooldownLeft,
+      },
+      'Please wait before requesting another code.',
+    );
+  }
+
+  const recentResends = (existing.resendTimestampsIso ?? []).filter((iso) => {
+    const ts = Date.parse(iso);
+    return Number.isFinite(ts) && nowMs - ts < PORTAL_RESEND_WINDOW_MS;
   });
+  if (recentResends.length >= PORTAL_MAX_RESENDS_PER_HOUR) {
+    throw new PortalApiError(
+      429,
+      {
+        code: 'RESEND_LIMIT_REACHED',
+        error: 'Resend limit reached (3 per hour). Please try again later.',
+        resendsRemainingThisHour: 0,
+      },
+      'Resend limit reached.',
+    );
+  }
+
+  const freshRollNumber = generateClientNumericRollNumber();
+  const freshSalt = generateSaltHexClient();
+  const freshHash = await hashRollNumberWithSaltClient(
+    user.uid,
+    freshSalt,
+    freshRollNumber,
+  );
+  const expiresAtIso = new Date(nowMs + PORTAL_CODE_EXPIRY_MS).toISOString();
+
+  await sendRollNumberEmailDirectViaGmailApi({
+    accessToken: gmailAccessToken,
+    toEmail: user.email,
+    studentName: user.displayName || existing.displayName,
+    programmeName: existing.selectedProgrammeName,
+    annualFeeInr: existing.annualFeeInr,
+    receiptRef: existing.paymentRef || `DEMO-${freshRollNumber.slice(-6)}`,
+    numericRollNumber: freshRollNumber,
+    isResend: true,
+  });
+
+  const updatedResends = [...recentResends, nowIso];
+  const updatedEnrollment: EnrollmentRecordDoc = {
+    ...existing,
+    codeSalt: freshSalt,
+    rollNumberHash: freshHash,
+    issuedAtIso: nowIso,
+    expiresAtIso,
+    lastSentAtIso: nowIso,
+    resendTimestampsIso: updatedResends,
+    attemptsUsed: 0,
+    lockedUntilIso: '',
+    verified: false,
+  };
+
+  try {
+    await updateDoc(doc(db, 'enrollments', user.uid), {
+      codeSalt: freshSalt,
+      rollNumberHash: freshHash,
+      issuedAtIso: nowIso,
+      expiresAtIso,
+      lastSentAtIso: nowIso,
+      resendTimestampsIso: updatedResends,
+      attemptsUsed: 0,
+      lockedUntilIso: '',
+      verified: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `enrollments/${user.uid}`);
+  }
+
+  const status = buildPortalStatusSummary(user.email, updatedEnrollment, false, null, nowMs);
+  return {
+    ok: true,
+    emailSent: true,
+    deliveryMethod: 'gmail_oauth',
+    maskedEmail: status.maskedEmail,
+    status,
+  };
 }
 
 export async function verifyPortalCode(code: string): Promise<PortalVerifyResponse> {
-  const result = await callPortalApi<PortalVerifyResponse>('/api/portal/verify', {
-    method: 'POST',
-    body: { code },
-    fallbackError: 'Could not verify this numeric roll number.',
-  });
-  if (result.link) {
-    writeCachedStudentLink(result.link);
+  const user = requireSignedInPortalUser();
+  trackDailyStat('student_login_attempt', { stage: 'verify_otp' });
+
+  const cleanCode = code.replace(/\D/g, '').trim();
+  if (!/^\d{6,12}$/.test(cleanCode)) {
+    trackDailyStat('student_login_failure', { reason: 'INVALID_CODE_FORMAT' });
+    throw new PortalApiError(
+      400,
+      {
+        code: 'INVALID_CODE_FORMAT',
+        error: 'Please enter the numeric roll number emailed to you (digits only).',
+      },
+      'Invalid numeric roll number format.',
+    );
   }
-  return result;
+
+  const state = await resolveDemoGradePortalState(user.uid, user.email);
+  const enrollment = state.enrollment;
+  if (!enrollment || !enrollment.rollNumberHash) {
+    trackDailyStat('student_login_failure', { reason: 'NO_ENROLLMENT' });
+    throw new PortalApiError(
+      400,
+      {
+        code: 'NO_ENROLLMENT',
+        error: 'No roll number has been issued yet. Choose your course first.',
+      },
+      'No roll number has been issued yet.',
+    );
+  }
+
+  const nowMs = Date.now();
+  const lockedUntilMs = enrollment.lockedUntilIso ? Date.parse(enrollment.lockedUntilIso) : 0;
+  if (Number.isFinite(lockedUntilMs) && lockedUntilMs > nowMs) {
+    const remainingSeconds = Math.max(1, Math.ceil((lockedUntilMs - nowMs) / 1000));
+    const mins = Math.max(1, Math.ceil(remainingSeconds / 60));
+    trackDailyStat('student_login_failure', { reason: 'LOCKED_OUT' });
+    throw new PortalApiError(
+      429,
+      {
+        code: 'LOCKED_OUT',
+        error: `Too many incorrect attempts. Locked for 10 minutes — try again in ${mins} minute${mins === 1 ? '' : 's'}.`,
+        attemptsRemaining: 0,
+        lockoutRemainingSeconds: remainingSeconds,
+        lockedUntilIso: enrollment.lockedUntilIso,
+      },
+      'Too many incorrect attempts.',
+    );
+  }
+
+  let currentAttempts =
+    lockedUntilMs > 0 && lockedUntilMs <= nowMs ? 0 : Math.max(0, enrollment.attemptsUsed || 0);
+
+  const expiresMs = enrollment.expiresAtIso ? Date.parse(enrollment.expiresAtIso) : 0;
+  if (Number.isFinite(expiresMs) && expiresMs > 0 && expiresMs <= nowMs) {
+    trackDailyStat('student_login_failure', { reason: 'CODE_EXPIRED' });
+    throw new PortalApiError(
+      400,
+      {
+        code: 'CODE_EXPIRED',
+        error: 'This code has expired. Tap Resend code to receive a fresh roll number.',
+      },
+      'Code expired.',
+    );
+  }
+
+  const expectedHash = enrollment.rollNumberHash;
+  const candidateHash = enrollment.codeSalt
+    ? await hashRollNumberWithSaltClient(user.uid, enrollment.codeSalt, cleanCode)
+    : await hashRollNumberWithSaltClient(user.uid, '', cleanCode);
+
+  if (candidateHash !== expectedHash) {
+    currentAttempts += 1;
+    const attemptsRemaining = Math.max(0, PORTAL_MAX_ATTEMPTS - currentAttempts);
+    const willLockOut = currentAttempts >= PORTAL_MAX_ATTEMPTS;
+    const lockedUntilIso = willLockOut
+      ? new Date(nowMs + PORTAL_LOCKOUT_MS).toISOString()
+      : '';
+
+    await updateDoc(doc(db, 'enrollments', user.uid), {
+      attemptsUsed: currentAttempts,
+      lockedUntilIso,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
+    if (willLockOut) {
+      trackDailyStat('student_login_failure', { reason: 'LOCKED_OUT' });
+      throw new PortalApiError(
+        429,
+        {
+          code: 'LOCKED_OUT',
+          error: 'Too many incorrect attempts. Try again in 10 minutes.',
+          attemptsRemaining: 0,
+          lockoutRemainingSeconds: Math.ceil(PORTAL_LOCKOUT_MS / 1000),
+          lockedUntilIso,
+        },
+        'Too many incorrect attempts.',
+      );
+    }
+
+    trackDailyStat('student_login_failure', { reason: 'INVALID_CODE' });
+    throw new PortalApiError(
+      400,
+      {
+        code: 'INVALID_CODE',
+        error: `That roll number does not match the one we emailed you. ${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining.`,
+        attemptsRemaining,
+      },
+      'Roll number mismatch.',
+    );
+  }
+
+  // Demo-grade verification succeeded: persist unlock state client-side in dependency order
+  const nowIso = new Date(nowMs).toISOString();
+  const studentName = (user.displayName || enrollment.displayName || 'KRMU Student').slice(
+    0,
+    120,
+  );
+  const linkDoc: StudentLinkDoc = {
+    userId: user.uid,
+    rollNumber: cleanCode,
+    isDemo: false,
+    verifiedAtIso: nowIso,
+  };
+
+  const builtRecord = buildEnrolledStudentRecord({
+    rollNumber: cleanCode,
+    name: studentName,
+    programme: enrollment.selectedProgrammeName,
+    annualFeeInr: enrollment.annualFeeInr,
+    paymentMode: enrollment.paymentMode || 'Demo fee (No real payment)',
+    paymentRef: enrollment.paymentRef || `DEMO-${cleanCode.slice(-6)}`,
+    issuedAtIso: enrollment.issuedAtIso || nowIso,
+  }) as StudentRecordDoc;
+
+  try {
+    // 1. Mark enrollment verified
+    await updateDoc(doc(db, 'enrollments', user.uid), {
+      verified: true,
+      attemptsUsed: 0,
+      lockedUntilIso: '',
+      updatedAt: serverTimestamp(),
+    });
+
+    // 2. Mark user doc portalUnlocked
+    await updateDoc(doc(db, 'users', user.uid), {
+      portalUnlocked: true,
+      enrolledRollNumber: cleanCode,
+      portalUnlockedAtIso: nowIso,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
+    // 3. Upsert roster_lookup/{rollNumber}
+    await setDoc(doc(db, 'roster_lookup', cleanCode), {
+      rollNumber: cleanCode,
+      isDemo: false,
+      updatedAt: serverTimestamp(),
+    });
+
+    // 4. Upsert roster/{rollNumber} with linkedUid before student_records
+    const existingRosterSnap = await getDoc(doc(db, 'roster', cleanCode)).catch(() => null);
+    if (existingRosterSnap?.exists()) {
+      await updateDoc(doc(db, 'roster', cleanCode), {
+        name: studentName,
+        programme: enrollment.selectedProgrammeName,
+        batch: '2026-2030',
+        isDemo: false,
+        linkedUid: user.uid,
+        linkedEmail: user.email,
+        linkedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'roster', cleanCode), {
+        rollNumber: cleanCode,
+        name: studentName,
+        programme: enrollment.selectedProgrammeName,
+        batch: '2026-2030',
+        isDemo: false,
+        linkedUid: user.uid,
+        linkedEmail: user.email,
+        linkedAtIso: nowIso,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // 5. Write student_links/{uid}
+    const existingLinkSnap = await getDoc(doc(db, 'student_links', user.uid)).catch(() => null);
+    if (existingLinkSnap?.exists()) {
+      await updateDoc(doc(db, 'student_links', user.uid), {
+        ...linkDoc,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'student_links', user.uid), {
+        ...linkDoc,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // 6. Ensure student_records/{rollNumber} exists
+    const existingRecordSnap = await getDoc(doc(db, 'student_records', cleanCode)).catch(
+      () => null,
+    );
+    if (!existingRecordSnap?.exists()) {
+      await setDoc(doc(db, 'student_records', cleanCode), {
+        ...builtRecord,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `student_links/${user.uid}`);
+  }
+
+  writeCachedStudentLink(linkDoc);
+  const updatedEnrollment: EnrollmentRecordDoc = {
+    ...enrollment,
+    verified: true,
+    attemptsUsed: 0,
+    lockedUntilIso: '',
+  };
+  const status = buildPortalStatusSummary(
+    user.email,
+    updatedEnrollment,
+    true,
+    cleanCode,
+    nowMs,
+  );
+
+  return {
+    verified: true,
+    link: linkDoc,
+    record: builtRecord,
+    status,
+  };
 }
 
 export async function changePortalCourse(params: {
@@ -1677,22 +2516,169 @@ export async function changePortalCourse(params: {
   issueNewRollNumber: boolean;
   gmailAccessToken?: string;
 }): Promise<PortalChangeCourseResponse> {
-  const result = await callPortalApi<PortalChangeCourseResponse>('/api/portal/change-course', {
-    method: 'POST',
-    body: {
-      selectedCourseId: params.selectedCourseId,
-      issueNewRollNumber: params.issueNewRollNumber,
-    },
-    gmailAccessToken: params.gmailAccessToken,
-    fallbackError: 'Unable to update course selection right now.',
-  });
-  if (result.rollNumberChanged || !result.link) {
-    writeCachedStudentLink(null);
-  } else {
-    writeCachedStudentLink(result.link);
+  const user = requireSignedInPortalUser();
+  const course = findProgrammeById(params.selectedCourseId);
+  if (!course) {
+    throw new PortalApiError(
+      400,
+      {
+        code: 'INVALID_COURSE',
+        error: 'Please select a valid KRMU programme before saving.',
+      },
+      'Invalid programme selected.',
+    );
   }
-  return result;
+
+  const state = await resolveDemoGradePortalState(user.uid, user.email);
+  if (!state.portalUnlocked || !state.enrolledRollNumber) {
+    throw new PortalApiError(
+      403,
+      {
+        code: 'PORTAL_NOT_UNLOCKED',
+        error: 'Please unlock your student portal first before changing your course.',
+      },
+      'Portal is locked.',
+    );
+  }
+
+  if (params.issueNewRollNumber) {
+    const enrolled = await enrollInPortalCourse(
+      course.id,
+      params.gmailAccessToken || '',
+    );
+    writeCachedStudentLink(null);
+    return {
+      ok: true,
+      rollNumberChanged: true,
+      maskedEmail: enrolled.maskedEmail,
+      status: enrolled.status,
+      link: null,
+      record: null,
+    };
+  }
+
+  const rollNumber = state.enrolledRollNumber;
+  const existingRecord =
+    (await loadOwnStudentRecord(rollNumber)) ||
+    (state.enrollment
+      ? (buildEnrolledStudentRecord({
+          rollNumber,
+          name: user.displayName || state.enrollment.displayName || 'KRMU Student',
+          programme: state.enrollment.selectedProgrammeName,
+          annualFeeInr: state.enrollment.annualFeeInr,
+          paymentMode: state.enrollment.paymentMode || 'Demo fee (No real payment)',
+          paymentRef: state.enrollment.paymentRef || `DEMO-${rollNumber.slice(-6)}`,
+          issuedAtIso: state.enrollment.issuedAtIso || new Date().toISOString(),
+        }) as StudentRecordDoc)
+      : null);
+
+  if (!existingRecord) {
+    throw new PortalApiError(
+      404,
+      {
+        code: 'RECORD_NOT_FOUND',
+        error: 'Student record not found for your roll number.',
+      },
+      'Student record not found.',
+    );
+  }
+
+  const updatedProgramme = course.name.slice(0, 160);
+  const feeAmount = Math.max(0, Math.round(course.feePerYear || 0));
+  const updatedCourses =
+    existingRecord.courses.length > 0
+      ? [
+          {
+            ...existingRecord.courses[0],
+            title: `${updatedProgramme} — Core Foundation`,
+          },
+          ...existingRecord.courses.slice(1),
+        ]
+      : [
+          {
+            courseCode: 'KRMU-101',
+            title: `${updatedProgramme} — Core Foundation`,
+            credits: 4,
+            faculty: 'School Programme Coordinator',
+            syllabusUrl: 'https://www.krmangalam.edu.in/',
+            category: 'Programme Core',
+          },
+        ];
+
+  const updatedFees = {
+    ...existingRecord.fees,
+    totalAnnualFeeInr: feeAmount > 0 ? feeAmount : existingRecord.fees.totalAnnualFeeInr,
+    paidInr: feeAmount > 0 ? feeAmount : existingRecord.fees.paidInr,
+    pendingDueInr: 0,
+    schedule: [
+      {
+        installment: `${updatedProgramme} — Annual Fee (Demo fee. No real payment.)`,
+        dueDate:
+          existingRecord.fees.schedule[0]?.dueDate ||
+          new Date().toISOString().slice(0, 10),
+        amountInr: feeAmount,
+        status: 'Paid' as const,
+      },
+    ],
+  };
+
+  const nextRecord: StudentRecordDoc = {
+    ...existingRecord,
+    programme: updatedProgramme,
+    courses: updatedCourses,
+    fees: updatedFees,
+  };
+
+  const updatedEnrollment: EnrollmentRecordDoc | null = state.enrollment
+    ? {
+        ...state.enrollment,
+        selectedCourseId: course.id.slice(0, 120),
+        selectedProgrammeName: updatedProgramme,
+        annualFeeInr: feeAmount,
+      }
+    : null;
+
+  await Promise.all([
+    updateDoc(doc(db, 'student_records', rollNumber), {
+      programme: updatedProgramme,
+      courses: updatedCourses,
+      fees: updatedFees,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {}),
+    updateDoc(doc(db, 'roster', rollNumber), {
+      programme: updatedProgramme,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {}),
+    updatedEnrollment
+      ? updateDoc(doc(db, 'enrollments', user.uid), {
+          selectedCourseId: course.id.slice(0, 120),
+          selectedProgrammeName: updatedProgramme,
+          annualFeeInr: feeAmount,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {})
+      : Promise.resolve(),
+  ]);
+
+  const status = buildPortalStatusSummary(
+    user.email,
+    updatedEnrollment,
+    true,
+    rollNumber,
+  );
+
+  if (state.link) {
+    writeCachedStudentLink(state.link);
+  }
+
+  return {
+    ok: true,
+    rollNumberChanged: false,
+    status,
+    link: state.link,
+    record: nextRecord,
+  };
 }
+
 
 
 

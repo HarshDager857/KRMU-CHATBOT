@@ -4,11 +4,20 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
+  writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
+  type Timestamp,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { trackDailyStat } from './dailyStatsClient';
@@ -40,7 +49,9 @@ import {
   type CommunityMembershipDoc,
   type CommunityModerationLogDoc,
   type CommunityNotificationDoc,
+  type CommunityNotificationItem,
   type CommunityNotificationSettings,
+  type CommunityNotificationType,
   type CommunityPostDoc,
   type CommunityPostType,
   type CommunityProfileDoc,
@@ -59,13 +70,56 @@ function makeCommunityDocId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+function formatTimestampIso(value: unknown): string {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as Timestamp).toDate === 'function'
+  ) {
+    try {
+      return (value as Timestamp).toDate().toISOString();
+    } catch {
+      // Ignore conversion errors
+    }
+  }
+  return new Date().toISOString();
+}
+
+function normalizeNotificationDoc(
+  id: string,
+  data: Partial<CommunityNotificationDoc>,
+): CommunityNotificationItem {
+  const validType: CommunityNotificationType =
+    data.type === 'like' ||
+    data.type === 'reply' ||
+    data.type === 'follow' ||
+    data.type === 'group_invite' ||
+    data.type === 'faculty_verification'
+      ? data.type
+      : 'reply';
+  return {
+    id,
+    type: validType,
+    actorUid: typeof data.actorUid === 'string' ? data.actorUid : '',
+    actorName: typeof data.actorName === 'string' ? data.actorName : 'Community Member',
+    targetType: typeof data.targetType === 'string' ? data.targetType : 'post',
+    targetId: typeof data.targetId === 'string' ? data.targetId : '',
+    text: typeof data.text === 'string' ? data.text : '',
+    read: Boolean(data.read),
+    createdAt: data.createdAt,
+    createdAtIso: formatTimestampIso(data.createdAt),
+  };
+}
+
 async function createCommunityNotification(params: {
   recipientUid: string;
   actorUid: string;
   actorName: string;
-  type: CommunityNotificationDoc['type'];
+  type: CommunityNotificationType;
+  targetType: string;
   targetId: string;
-  message: string;
+  text: string;
   recipientSettings?: CommunityNotificationSettings;
 }): Promise<void> {
   if (!params.recipientUid || params.recipientUid === params.actorUid) return;
@@ -73,35 +127,125 @@ async function createCommunityNotification(params: {
 
   if (params.recipientSettings) {
     if (params.type === 'like' && !params.recipientSettings.likes) return;
-    if (params.type === 'comment' && !params.recipientSettings.replies) return;
+    if (params.type === 'reply' && !params.recipientSettings.replies) return;
     if (params.type === 'follow' && !params.recipientSettings.follows) return;
     if (params.type === 'group_invite' && !params.recipientSettings.groupInvites) return;
   }
 
   const id = makeCommunityDocId('notif');
-  const nowIso = new Date().toISOString();
+  const cleanText = params.text.trim().slice(0, 140) || 'New Campus Community activity.';
   const payload: CommunityNotificationDoc = {
-    id,
-    recipientUid: params.recipientUid,
+    type: params.type,
     actorUid: params.actorUid,
     actorName: params.actorName.trim().slice(0, 120) || 'Community Member',
-    type: params.type,
+    targetType: params.targetType.trim().slice(0, 40) || 'post',
     targetId: params.targetId,
-    message: params.message.trim().slice(0, 260),
+    text: cleanText,
     read: false,
-    createdAtIso: nowIso,
     createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
   };
 
   try {
-    await setDoc(doc(db, 'notifications', id), payload);
+    await setDoc(doc(db, 'users', params.recipientUid, 'notifications', id), payload);
   } catch (error) {
     // Notifications must not break primary interaction if blocked or target is demo-only
     console.warn(
       'Community notification skipped:',
       error instanceof Error ? error.message : String(error),
     );
+  }
+}
+
+export async function createAdminTestNotification(
+  uid: string,
+  actorName: string,
+): Promise<void> {
+  if (!isValidCommunityId(uid)) return;
+  const id = makeCommunityDocId('notif');
+  const payload: CommunityNotificationDoc = {
+    type: 'faculty_verification',
+    actorUid: uid,
+    actorName: actorName.trim().slice(0, 120) || 'Platform Admin',
+    targetType: 'system',
+    targetId: 'admin_test',
+    text: 'Test notification: unread indicator and badge counters are working.'.slice(0, 140),
+    read: false,
+    createdAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'notifications', id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `users/${uid}/notifications/${id}`);
+  }
+}
+
+export interface UnreadNotificationSummary {
+  count: number;
+  badgeLabel: string | null;
+}
+
+/**
+ * Single lightweight realtime listener for the unread badge.
+ * Queries ONLY read == false with limit(10) — displays "9+" when 10 docs are returned.
+ */
+export function subscribeToUnreadNotifications(
+  uid: string,
+  onUpdate: (summary: UnreadNotificationSummary) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  const unreadQuery = query(
+    collection(db, 'users', uid, 'notifications'),
+    where('read', '==', false),
+    limit(10),
+  );
+  return onSnapshot(
+    unreadQuery,
+    (snap) => {
+      const size = snap.size;
+      const badgeLabel = size >= 10 ? '9+' : size > 0 ? String(size) : null;
+      onUpdate({ count: size, badgeLabel });
+    },
+    (error) => {
+      console.warn(
+        'Unread notifications listener error:',
+        error instanceof Error ? error.message : String(error),
+      );
+      onError?.(error);
+    },
+  );
+}
+
+export interface NotificationPageResult {
+  items: CommunityNotificationItem[];
+  nextCursor: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
+
+export async function loadUserNotificationsPage(params: {
+  uid: string;
+  blockedUidSet?: Set<string>;
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot<DocumentData> | null;
+}): Promise<NotificationPageResult> {
+  const safePageSize = Math.max(1, Math.min(20, params.pageSize ?? 20));
+  const baseRef = collection(db, 'users', params.uid, 'notifications');
+  const q = params.cursor
+    ? query(baseRef, orderBy('createdAt', 'desc'), startAfter(params.cursor), limit(safePageSize))
+    : query(baseRef, orderBy('createdAt', 'desc'), limit(safePageSize));
+
+  try {
+    const snap = await getDocs(q);
+    const items = snap.docs
+      .map((d) => normalizeNotificationDoc(d.id, d.data() as Partial<CommunityNotificationDoc>))
+      .filter((n) => !params.blockedUidSet?.has(n.actorUid));
+    const nextCursor = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+    return {
+      items,
+      nextCursor,
+      hasMore: snap.docs.length === safePageSize,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `users/${params.uid}/notifications`);
   }
 }
 
@@ -267,7 +411,6 @@ export async function loadCommunitySnapshot(
     postsSnap,
     myLikesSnap,
     topicsSnap,
-    notificationsSnap,
     blocksByMeSnap,
     blocksAgainstMeSnap,
     reportsSnap,
@@ -307,9 +450,6 @@ export async function loadCommunitySnapshot(
     getDocs(
       query(collection(db, 'topics'), where('active', '==', true)),
     ).catch((e) => handleFirestoreError(e, OperationType.LIST, 'topics')),
-    getDocs(
-      query(collection(db, 'notifications'), where('recipientUid', '==', viewerUid)),
-    ).catch((e) => handleFirestoreError(e, OperationType.LIST, 'notifications')),
     getDocs(
       query(collection(db, 'blocks'), where('blockerUid', '==', viewerUid)),
     ).catch((e) => handleFirestoreError(e, OperationType.LIST, 'blocks')),
@@ -407,11 +547,6 @@ export async function loadCommunitySnapshot(
     .map((d) => d.data() as CommunityTopicDoc)
     .sort((a, b) => a.label.localeCompare(b.label));
 
-  const notifications = notificationsSnap.docs
-    .map((d) => d.data() as CommunityNotificationDoc)
-    .filter((n) => !blockedUidSet.has(n.actorUid))
-    .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
-
   const reports = reportsSnap.docs
     .map((d) => d.data() as CommunityReportDoc)
     .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
@@ -430,7 +565,6 @@ export async function loadCommunitySnapshot(
     posts,
     myLikes,
     topics,
-    notifications,
     blocksByMe,
     blocksAgainstMe,
     reports,
@@ -734,8 +868,9 @@ export async function toggleFollowCommunityProfile(params: {
     actorUid: params.followerUid,
     actorName: params.followerName,
     type: 'follow',
+    targetType: 'profile',
     targetId: params.followerUid,
-    message: `${params.followerName} started following your profile.`,
+    text: `${params.followerName} started following your profile.`,
     recipientSettings: params.targetProfile.notificationSettings,
   });
 
@@ -920,8 +1055,9 @@ export async function inviteMemberToGroup(params: {
     actorUid: params.inviterUid,
     actorName: params.inviterName,
     type: 'group_invite',
+    targetType: 'group',
     targetId: params.group.id,
-    message: `${params.inviterName} invited you to join "${params.group.name}".`,
+    text: `${params.inviterName} invited you to join "${params.group.name}".`,
     recipientSettings: params.targetProfile.notificationSettings,
   });
 }
@@ -1250,8 +1386,9 @@ export async function toggleCommunityPostLike(params: {
     actorUid: params.userId,
     actorName: params.userName,
     type: 'like',
+    targetType: 'post',
     targetId: params.post.id,
-    message: `${params.userName} liked your post "${params.post.title.slice(0, 80)}".`,
+    text: `${params.userName} liked your post "${params.post.title.slice(0, 70)}".`,
     recipientSettings: params.authorProfile?.notificationSettings,
   });
   return true;
@@ -1332,9 +1469,10 @@ export async function createCommunityComment(params: {
     recipientUid: params.post.authorUid,
     actorUid: params.authorUid,
     actorName: params.authorName,
-    type: 'comment',
+    type: 'reply',
+    targetType: 'post',
     targetId: params.post.id,
-    message: `${params.authorName} replied to "${params.post.title.slice(0, 80)}".`,
+    text: `${params.authorName} replied to "${params.post.title.slice(0, 70)}".`,
     recipientSettings: params.postAuthorProfile?.notificationSettings,
   });
   return commentDoc;
@@ -1377,9 +1515,10 @@ export async function verifyAchievementByFaculty(params: {
       recipientUid: params.post.authorUid,
       actorUid: params.facultyUid,
       actorName: params.facultyName,
-      type: 'faculty_verify',
+      type: 'faculty_verification',
+      targetType: 'post',
       targetId: params.post.id,
-      message: `${params.facultyName} added "Verified by faculty" to "${params.post.title.slice(0, 80)}".`,
+      text: `${params.facultyName} added "Verified by faculty" to "${params.post.title.slice(0, 60)}".`,
     });
     trackDailyStat('community_moderation_action', {
       action: 'verify_faculty_achievement',
@@ -1389,21 +1528,48 @@ export async function verifyAchievementByFaculty(params: {
   }
 }
 
-export async function markCommunityNotificationRead(notificationId: string): Promise<void> {
+export async function markCommunityNotificationRead(
+  uid: string,
+  notificationId: string,
+): Promise<void> {
+  if (!isValidCommunityId(uid) || !isValidCommunityId(notificationId)) return;
   try {
-    await updateDoc(doc(db, 'notifications', notificationId), {
+    await updateDoc(doc(db, 'users', uid, 'notifications', notificationId), {
       read: true,
-      updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `notifications/${notificationId}`);
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `users/${uid}/notifications/${notificationId}`,
+    );
   }
 }
 
-export async function markAllCommunityNotificationsRead(
-  unreadIds: string[],
-): Promise<void> {
-  await Promise.all(unreadIds.map((id) => markCommunityNotificationRead(id)));
+export async function markAllCommunityNotificationsRead(uid: string): Promise<number> {
+  if (!isValidCommunityId(uid)) return 0;
+  try {
+    const unreadQuery = query(
+      collection(db, 'users', uid, 'notifications'),
+      where('read', '==', false),
+    );
+    const snap = await getDocs(unreadQuery);
+    if (snap.empty) return 0;
+
+    // Commit read: true updates in Firestore batches of up to 20 docs
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += 20) {
+      const chunk = docs.slice(i, i + 20);
+      const batch = writeBatch(db);
+      chunk.forEach((d) => {
+        batch.update(d.ref, { read: true });
+      });
+      await batch.commit();
+    }
+    return docs.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/notifications`);
+  }
 }
 
 export async function blockCommunityUser(params: {

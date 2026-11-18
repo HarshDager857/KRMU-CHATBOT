@@ -1,3 +1,4 @@
+import { onAuthStateChanged, signInWithPopup } from 'firebase/auth';
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
@@ -8,11 +9,13 @@ import {
   Link2Off,
   Loader2,
   ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   ASSESSMENT_REPORT_SOURCES,
   REPORT_RESULT_DISCLAIMER,
 } from '../assessment/narrativeValidation';
+import { auth, googleProvider } from '../firebase';
 import type { ParentShareRecord } from '../types/platform';
 import { fetchParentShareLink } from '../utils/platformFirebase';
 
@@ -25,10 +28,32 @@ export function SharedParentReportView({
   shareId,
   onExitToPlatform,
 }: SharedParentReportViewProps) {
+  const [signedInUid, setSignedInUid] = useState<string | null>(
+    () => auth.currentUser?.uid ?? null,
+  );
+  const [authChecking, setAuthChecking] = useState<boolean>(
+    () => !auth.currentUser,
+  );
+  const [signingIn, setSigningIn] = useState(false);
   const [loading, setLoading] = useState(true);
   const [record, setRecord] = useState<ParentShareRecord | null>(null);
 
   useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setSignedInUid(user?.uid ?? null);
+      setAuthChecking(false);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (authChecking) return;
+    if (!signedInUid) {
+      setLoading(false);
+      setRecord(null);
+      return;
+    }
+
     let active = true;
     setLoading(true);
     fetchParentShareLink(shareId)
@@ -47,7 +72,18 @@ export function SharedParentReportView({
     return () => {
       active = false;
     };
-  }, [shareId]);
+  }, [authChecking, shareId, signedInUid]);
+
+  const handleSignInToView = async () => {
+    setSigningIn(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch {
+      // User closed popup or sign-in cancelled
+    } finally {
+      setSigningIn(false);
+    }
+  };
 
   return (
     <div className="min-h-full bg-slate-50 px-4 py-6 sm:px-6 sm:py-8 dark:bg-slate-950">
@@ -75,12 +111,31 @@ export function SharedParentReportView({
           <span>{REPORT_RESULT_DISCLAIMER}</span>
         </div>
 
-        {loading ? (
+        {authChecking || loading ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
             <Loader2 className="h-6 w-6 animate-spin text-krmu-navy dark:text-krmu-gold" />
             <p className="mt-3 text-xs font-medium text-slate-600 dark:text-slate-300">
               Loading shared Career-Fit summary...
             </p>
+          </div>
+        ) : !signedInUid ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center dark:border-slate-800 dark:bg-slate-900 space-y-3">
+            <ShieldCheck className="mx-auto h-8 w-8 text-krmu-navy dark:text-krmu-gold" />
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              Sign in with Google to view this shared report
+            </h2>
+            <p className="mx-auto max-w-md text-xs text-slate-600 dark:text-slate-300">
+              Shared summaries require a signed-in Google account so student assessment data is never publicly readable.
+            </p>
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => void handleSignInToView()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-krmu-navy px-4 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light disabled:opacity-60 dark:bg-krmu-gold dark:text-slate-950"
+            >
+              <ShieldCheck className="h-4 w-4" />
+              <span>{signingIn ? 'Signing in...' : 'Sign in with Google'}</span>
+            </button>
           </div>
         ) : !record ? (
           <div className="rounded-2xl border border-rose-200 bg-white p-6 text-center dark:border-rose-900/60 dark:bg-slate-900 space-y-3">

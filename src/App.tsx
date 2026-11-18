@@ -53,6 +53,9 @@ import { UniversitySetupModal } from './components/UniversitySetupModal';
 import { WebCallPanel, type WebCallUiState } from './components/WebCallPanel';
 import { GOOGLE_SHEET_WEBHOOK_URL, isSourceDataStale } from './config/helpdeskConfig';
 import { trackDailyStat } from './utils/dailyStatsClient';
+import type { DailyStatsDocument } from './utils/dailyStatsSanitizer';
+import { subscribeToUnreadNotifications } from './utils/communityFirebase';
+import type { CommunitySubView } from './types/community';
 import {
   createEmptyTrackerState,
   type AdmissionChecklistTrackerState,
@@ -147,6 +150,8 @@ import {
   fetchConsentedAssessmentInsights,
   fetchPortalStatus,
   fetchStaffAnalyticsSummary,
+  fetchStaffDailyStatsFromFirestore,
+  fetchStaffEscalationsFromFirestore,
   isBootstrappedAdminEmail,
   isStaffOrAdminRole,
   listStudentServiceTickets,
@@ -451,8 +456,12 @@ export default function App() {
   const [staffAuthGateOpen, setStaffAuthGateOpen] = useState(false);
   const [staffAnalyticsCounts, setStaffAnalyticsCounts] =
     useState<AnalyticsCounts | null>(null);
+  const [staffDailyStats, setStaffDailyStats] = useState<DailyStatsDocument[]>([]);
   const [staffAssessmentInsights, setStaffAssessmentInsights] =
     useState<StaffAssessmentInsights | null>(null);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [unreadNotifBadge, setUnreadNotifBadge] = useState<string | null>(null);
+  const [communitySubView, setCommunitySubView] = useState<CommunitySubView>(null);
   const [activeParentShareId, setActiveParentShareId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const shareParam = new URLSearchParams(window.location.search).get('share');
@@ -681,6 +690,35 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(id);
   }, [resendCardCooldownSeconds]);
+
+  // Single lightweight realtime listener for unread Campus Community notifications (limit 10)
+  useEffect(() => {
+    const canListen = Boolean(
+      signedInUser &&
+        (studentLink !== null || hasPrivilegedAccess || platformView === 'campus_community'),
+    );
+    if (!canListen || !signedInUser) {
+      setUnreadNotifCount(0);
+      setUnreadNotifBadge(null);
+      return;
+    }
+
+    const unsub = subscribeToUnreadNotifications(
+      signedInUser.uid,
+      (summary) => {
+        setUnreadNotifCount(summary.count);
+        setUnreadNotifBadge(summary.badgeLabel);
+      },
+      () => {
+        setUnreadNotifCount(0);
+        setUnreadNotifBadge(null);
+      },
+    );
+
+    return () => {
+      unsub();
+    };
+  }, [hasPrivilegedAccess, platformView, signedInUser, studentLink]);
 
   // Listen to Firebase Auth state & hydrate signed-in user's Firestore account/profile/trackers
   useEffect(() => {
@@ -1186,62 +1224,67 @@ export default function App() {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages]);
 
-  // Fetch authenticated server escalations, analytics & knowledge health for Staff / Admin
+  // Fetch authenticated Firestore escalations, daily stats, analytics & knowledge health for Staff / Admin
   const loadStaffDashboardData = useCallback(async () => {
     const fbUser = auth.currentUser;
     if (!fbUser) return;
+
+    fetchStaffEscalationsFromFirestore()
+      .then((list) => {
+        setEscalations(list);
+      })
+      .catch(() => {
+        // Silently ignore if rules prevent read
+      });
+
+    fetchStaffDailyStatsFromFirestore(14)
+      .then((days) => {
+        setStaffDailyStats(days);
+      })
+      .catch(() => {
+        // Silently ignore
+      });
 
     let idToken = '';
     try {
       idToken = await fbUser.getIdToken();
     } catch {
-      return;
+      idToken = '';
     }
 
-    fetch('/api/escalations', {
-      headers: { Authorization: `Bearer ${idToken}` },
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && Array.isArray(data.escalations)) {
-          setEscalations(data.escalations as EscalationRecord[]);
-        }
+    if (idToken) {
+      fetch('/api/unanswered-questions', {
+        headers: { Authorization: `Bearer ${idToken}` },
       })
-      .catch(() => {
-        // Silently ignore if backend unreachable
-      });
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && Array.isArray(data.questions)) {
+            setUnansweredQuestions((prev) =>
+              mergeUnansweredQuestions(
+                prev,
+                data.questions as UnansweredQuestionEntry[],
+                10,
+              ),
+            );
+          }
+        })
+        .catch(() => {
+          // Silently ignore
+        });
 
-    fetch('/api/unanswered-questions', {
-      headers: { Authorization: `Bearer ${idToken}` },
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && Array.isArray(data.questions)) {
-          setUnansweredQuestions((prev) =>
-            mergeUnansweredQuestions(
-              prev,
-              data.questions as UnansweredQuestionEntry[],
-              10,
-            ),
-          );
-        }
+      fetch('/api/knowledge-health', {
+        headers: { Authorization: `Bearer ${idToken}` },
       })
-      .catch(() => {
-        // Silently ignore
-      });
-
-    fetch('/api/knowledge-health', {
-      headers: { Authorization: `Bearer ${idToken}` },
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && data.pdfHealth) {
-          setPdfHealth(data.pdfHealth as PdfKnowledgeHealthSummary);
-        }
-      })
-      .catch(() => {
-        // Silently ignore
-      });
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && data.pdfHealth) {
+            setPdfHealth(data.pdfHealth as PdfKnowledgeHealthSummary);
+          }
+        })
+        .catch(() => {
+          // Silently ignore
+        });
+    }
 
     fetchStaffAnalyticsSummary()
       .then((counts) => {
@@ -2464,6 +2507,12 @@ export default function App() {
             onOpenStaffDashboard={handleOpenStaffPortal}
             isAdmin={isAdmin}
             onOpenDemoScript={isAdmin ? () => setDemoScriptOpen(true) : undefined}
+            unreadNotifCount={unreadNotifCount}
+            unreadNotifBadge={unreadNotifBadge}
+            onOpenCommunitySubView={(subView) => {
+              setPlatformView('campus_community');
+              setCommunitySubView(subView);
+            }}
           />
         </div>
 
@@ -2617,6 +2666,10 @@ export default function App() {
               }}
               onBackToHub={() => setPlatformView('hub')}
               uiCopy={uiCopy}
+              unreadNotifCount={unreadNotifCount}
+              unreadNotifBadge={unreadNotifBadge}
+              externalSubView={communitySubView}
+              onExternalSubViewConsumed={() => setCommunitySubView(null)}
             />
           </main>
         ) : (
@@ -3071,6 +3124,7 @@ export default function App() {
           unansweredQuestions={unansweredQuestions}
           pdfHealth={pdfHealth}
           analyticsCounts={staffAnalyticsCounts}
+          dailyStats={staffDailyStats}
           assessmentInsights={staffAssessmentInsights}
           currentUserRole={userAccount?.role}
           onOpenDemoScript={

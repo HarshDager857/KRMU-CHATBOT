@@ -824,28 +824,86 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidCommunityNotification(data, notificationId) {
+    function isValidUserNotification(data) {
       return data.keys().hasAll([
-        'id', 'recipientUid', 'actorUid', 'actorName', 'type',
-        'targetId', 'message', 'read', 'createdAtIso', 'createdAt', 'updatedAt'
+        'type', 'actorUid', 'actorName', 'targetType',
+        'targetId', 'text', 'read', 'createdAt'
       ])
       && data.keys().hasOnly([
-        'id', 'recipientUid', 'actorUid', 'actorName', 'type',
-        'targetId', 'message', 'read', 'createdAtIso', 'createdAt', 'updatedAt'
+        'type', 'actorUid', 'actorName', 'targetType',
+        'targetId', 'text', 'read', 'createdAt'
       ])
-      && isValidId(data.id)
-      && data.id == notificationId
-      && isValidId(data.recipientUid)
+      && data.type in ['like', 'reply', 'follow', 'group_invite', 'faculty_verification']
       && isValidId(data.actorUid)
-      && data.recipientUid != data.actorUid
       && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
-      && data.type in ['like', 'comment', 'follow', 'group_invite', 'faculty_verify']
+      && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 40
       && isValidId(data.targetId)
-      && data.message is string && data.message.size() >= 1 && data.message.size() <= 260
+      && data.text is string && data.text.size() >= 1 && data.text.size() <= 140
       && data.read is bool
-      && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
-      && data.createdAt is timestamp
-      && data.updatedAt is timestamp;
+      && data.createdAt is timestamp;
+    }
+
+    function isValidDailyStatsMapField(data, key) {
+      return !(key in data) || (data[key] is map && data[key].size() <= 80);
+    }
+
+    function isValidDailyStatsDoc(data, dateId) {
+      return data.keys().hasAll(['date', 'updatedAt', 'updatedAtIso', 'totals'])
+      && data.keys().hasOnly([
+        'date', 'updatedAt', 'updatedAtIso', 'totals',
+        'byMode', 'byLanguage', 'byUnansweredTopic', 'byEscalationCategory',
+        'byCallbackResult', 'byEligibilityProgramme', 'byEligibilityOutcome',
+        'byEligibilityProgrammeOutcome', 'byMatchmakerStream', 'byResolverSituation',
+        'byResolverOutcome', 'byDocumentCheckOutcome', 'byTrackerType',
+        'byAssessmentSection', 'byAssessmentLevel', 'byAssessmentAbandonedStage',
+        'byRecommendedProgramme', 'byReportAction', 'byStudentLoginStage',
+        'byStudentLoginFailure', 'byCommunityAction', 'byCommunityPostType',
+        'byCommunityReportReason', 'byModerationAction', 'byDeleteDataScope'
+      ])
+      && isValidDateId(data.date)
+      && data.date == dateId
+      && data.updatedAt is timestamp
+      && data.updatedAtIso is string && data.updatedAtIso.size() >= 10 && data.updatedAtIso.size() <= 40
+      && data.totals is map
+      && data.totals.size() >= 1
+      && data.totals.size() <= 40
+      && data.totals.keys().hasOnly([
+        'chat_started', 'message_sent', 'mode_used', 'language_used',
+        'thumbs_up', 'thumbs_down', 'answer_not_available', 'escalation_created',
+        'voice_callback_requested', 'voice_callback_result', 'eligibility_check_run',
+        'matchmaker_completed', 'resolver_situation_chosen', 'resolver_resolved',
+        'resolver_escalated', 'document_check_started', 'document_check_completed',
+        'checklist_tracker_created', 'assessment_started', 'assessment_section_reached',
+        'assessment_completed', 'assessment_abandoned', 'programmes_recommended',
+        'report_downloaded', 'report_shared', 'student_login_attempts',
+        'student_login_failures', 'community_joined', 'community_posts',
+        'community_reports', 'community_moderation_actions', 'delete_my_data_requests'
+      ])
+      && isValidDailyStatsMapField(data, 'byMode')
+      && isValidDailyStatsMapField(data, 'byLanguage')
+      && isValidDailyStatsMapField(data, 'byUnansweredTopic')
+      && isValidDailyStatsMapField(data, 'byEscalationCategory')
+      && isValidDailyStatsMapField(data, 'byCallbackResult')
+      && isValidDailyStatsMapField(data, 'byEligibilityProgramme')
+      && isValidDailyStatsMapField(data, 'byEligibilityOutcome')
+      && isValidDailyStatsMapField(data, 'byEligibilityProgrammeOutcome')
+      && isValidDailyStatsMapField(data, 'byMatchmakerStream')
+      && isValidDailyStatsMapField(data, 'byResolverSituation')
+      && isValidDailyStatsMapField(data, 'byResolverOutcome')
+      && isValidDailyStatsMapField(data, 'byDocumentCheckOutcome')
+      && isValidDailyStatsMapField(data, 'byTrackerType')
+      && isValidDailyStatsMapField(data, 'byAssessmentSection')
+      && isValidDailyStatsMapField(data, 'byAssessmentLevel')
+      && isValidDailyStatsMapField(data, 'byAssessmentAbandonedStage')
+      && isValidDailyStatsMapField(data, 'byRecommendedProgramme')
+      && isValidDailyStatsMapField(data, 'byReportAction')
+      && isValidDailyStatsMapField(data, 'byStudentLoginStage')
+      && isValidDailyStatsMapField(data, 'byStudentLoginFailure')
+      && isValidDailyStatsMapField(data, 'byCommunityAction')
+      && isValidDailyStatsMapField(data, 'byCommunityPostType')
+      && isValidDailyStatsMapField(data, 'byCommunityReportReason')
+      && isValidDailyStatsMapField(data, 'byModerationAction')
+      && isValidDailyStatsMapField(data, 'byDeleteDataScope');
     }
 
     function isValidCommunityBlock(data, blockId) {
@@ -953,11 +1011,36 @@ service cloud.firestore {
             isOwner(userId)
             && incoming().role == existing().role
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'ageVerified18Plus', 'consentAccepted', 'updatedAt'
+              'displayName', 'ageVerified18Plus', 'consentAccepted',
+              'portalUnlocked', 'enrolledRollNumber', 'portalUnlockedAtIso', 'updatedAt'
             ])
           )
         );
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // User-scoped in-app notifications (Starter Tier client-side notifications)
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(notificationId)
+          && isCommunityParticipant()
+          && isValidUserNotification(incoming())
+          && incoming().actorUid == request.auth.uid
+          && incoming().read == false
+          && incoming().createdAt == request.time
+          && (
+            (userId != request.auth.uid && !isBlockedPair(request.auth.uid, userId))
+            || (isAdmin() && userId == request.auth.uid)
+          );
+        allow update: if isValidId(userId)
+          && isValidId(notificationId)
+          && isOwner(userId)
+          && isValidUserNotification(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          && incoming().read is bool;
+        allow delete: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+      }
     }
 
     // Admissions escalations (guests can create Pending tickets; public cannot read)
@@ -1070,9 +1153,10 @@ service cloud.firestore {
       allow delete: if isValidShareId(shareId) && isAdmin();
     }
 
-    // Expiring 24-char parent share links (unlisted; active get only)
+    // Expiring 24-char parent share links (requires signed-in verified user; zero public reads)
     match /assessment_shares/{shareId} {
       allow get: if isValidShareId(shareId)
+        && isVerifiedUser()
         && existing().revoked == false
         && existing().expiresAt > request.time;
       allow list: if isVerifiedUser() && resource.data.ownerUserId == request.auth.uid;
@@ -1134,37 +1218,74 @@ service cloud.firestore {
       allow delete: if isValidId(eventId) && isAdmin();
     }
 
-    // Server-written aggregated privacy-safe daily counters (only staff/admin may read; zero client writes)
+    // Privacy-safe non-PII daily counters (Starter Tier client increments with strict zero-PII schema; readable only by staff/admin)
     match /stats_daily/{dateId} {
       allow get: if isValidDateId(dateId) && isStaffOrAdmin();
       allow list: if isStaffOrAdmin();
-      allow create, update, delete: if false;
+      allow create: if isValidDateId(dateId)
+        && isValidDailyStatsDoc(incoming(), dateId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidDateId(dateId)
+        && isValidDailyStatsDoc(incoming(), dateId)
+        && incoming().date == existing().date
+        && incoming().updatedAt == request.time
+        && incoming().totals.size() >= existing().totals.size();
+      allow delete: if isValidDateId(dateId) && isAdmin();
     }
 
-    // Server-managed course enrollment & salted code hashes (zero client writes)
+    // Demo-grade verification course enrollment & salted code hashes (Starter Tier client-side)
     match /enrollments/{userId} {
-      allow get: if isValidId(userId) && isStaffOrAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaffOrAdmin());
       allow list: if isStaffOrAdmin();
-      allow create, update, delete: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidEnrollmentDoc(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidEnrollmentDoc(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
-    // Zero-PII roll number lookup index (no list enumeration allowed)
+    // Zero-PII roll number lookup index (verified sign-in required; no list enumeration)
     match /roster_lookup/{rollNumber} {
-      allow get: if isValidId(rollNumber);
+      allow get: if isValidId(rollNumber) && isVerifiedUser();
       allow list: if false;
       allow create: if isValidId(rollNumber)
-        && isStaffOrAdmin()
         && isValidRosterLookup(incoming(), rollNumber)
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isStaffOrAdmin()
+          || (
+            isVerifiedUser()
+            && hasEnrollment(request.auth.uid)
+            && isNumericRollNumber(rollNumber)
+            && incoming().isDemo == false
+          )
+        );
       allow update: if isValidId(rollNumber)
-        && isStaffOrAdmin()
         && isValidRosterLookup(incoming(), rollNumber)
         && incoming().rollNumber == existing().rollNumber
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isStaffOrAdmin()
+          || (
+            isVerifiedUser()
+            && hasEnrollment(request.auth.uid)
+            && isNumericRollNumber(rollNumber)
+            && existing().isDemo == false
+            && incoming().isDemo == false
+          )
+        );
       allow delete: if isValidId(rollNumber) && isAdmin();
     }
 
-    // Student roster (Server-issued numeric roll numbers + Staff CSV uploads)
+    // Student roster (Demo-grade verification numeric roll numbers + Staff CSV uploads)
     match /roster/{rollNumber} {
       allow get: if isValidId(rollNumber)
         && (
@@ -1180,45 +1301,107 @@ service cloud.firestore {
         );
       allow list: if isStaffOrAdmin();
       allow create: if isValidId(rollNumber)
-        && isStaffOrAdmin()
         && isValidRosterEntry(incoming(), rollNumber)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isStaffOrAdmin()
+          || (
+            isVerifiedUser()
+            && hasEnrollment(request.auth.uid)
+            && isNumericRollNumber(rollNumber)
+            && incoming().isDemo == false
+            && incoming().linkedUid == request.auth.uid
+          )
+        );
       allow update: if isValidId(rollNumber)
-        && isStaffOrAdmin()
         && isValidRosterEntry(incoming(), rollNumber)
         && incoming().rollNumber == existing().rollNumber
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'programme', 'batch', 'isDemo', 'updatedAt'
-        ]);
+        && (
+          (
+            isStaffOrAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'programme', 'batch', 'isDemo', 'updatedAt'
+            ])
+          )
+          || (
+            isVerifiedUser()
+            && hasEnrollment(request.auth.uid)
+            && isNumericRollNumber(rollNumber)
+            && existing().isDemo == false
+            && incoming().isDemo == false
+            && (existing().linkedUid == null || existing().linkedUid == request.auth.uid)
+            && (incoming().linkedUid == request.auth.uid || incoming().linkedUid == null)
+          )
+        );
       allow delete: if isValidId(rollNumber) && isAdmin();
     }
 
-    // Server-written verified mapping from Google account UID -> Student Roll Number (zero client writes)
+    // Demo-grade verification mapping from Google account UID -> Student Roll Number (Starter Tier client-side)
     match /student_links/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isStaffOrAdmin());
       allow list: if isStaffOrAdmin();
-      allow create, update, delete: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && hasEnrollment(userId)
+        && isValidStudentLink(incoming(), userId)
+        && incoming().isDemo == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && hasEnrollment(userId)
+        && isValidStudentLink(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().isDemo == false
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
-    // Student dashboard academic records (students can read their own linked record; server/staff write)
+    // Student dashboard academic records (students can read/manage their own linked Demo-grade record; staff write)
     match /student_records/{rollNumber} {
       allow get: if isValidId(rollNumber)
         && (isStaffOrAdmin() || studentLinkMatches(rollNumber));
       allow list: if isStaffOrAdmin();
       allow create: if isValidId(rollNumber)
-        && isStaffOrAdmin()
         && isValidStudentRecordDoc(incoming(), rollNumber)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isStaffOrAdmin()
+          || (
+            isVerifiedUser()
+            && hasEnrollment(request.auth.uid)
+            && isNumericRollNumber(rollNumber)
+            && incoming().isDemo == false
+            && (
+              studentLinkMatches(rollNumber)
+              || (rosterExists(rollNumber) && rosterDoc(rollNumber).linkedUid == request.auth.uid)
+            )
+          )
+        );
       allow update: if isValidId(rollNumber)
-        && isStaffOrAdmin()
         && isValidStudentRecordDoc(incoming(), rollNumber)
         && incoming().rollNumber == existing().rollNumber
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isStaffOrAdmin()
+          || (
+            isVerifiedUser()
+            && hasEnrollment(request.auth.uid)
+            && isNumericRollNumber(rollNumber)
+            && existing().isDemo == false
+            && incoming().isDemo == false
+            && (
+              studentLinkMatches(rollNumber)
+              || (rosterExists(rollNumber) && rosterDoc(rollNumber).linkedUid == request.auth.uid)
+            )
+          )
+        );
       allow delete: if isValidId(rollNumber) && isAdmin();
     }
 
@@ -1644,33 +1827,9 @@ service cloud.firestore {
       allow delete: if isValidId(topicId) && isAdmin();
     }
 
+    // Top-level notifications collection retired in favour of /users/{userId}/notifications/{notificationId}
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId)
-        && isCommunityParticipant()
-        && (resource == null || existing().recipientUid == request.auth.uid || isAdmin());
-      allow list: if isCommunityParticipant()
-        && resource.data.recipientUid == request.auth.uid;
-      allow create: if isValidId(notificationId)
-        && isCommunityParticipant()
-        && isValidCommunityNotification(incoming(), notificationId)
-        && incoming().actorUid == request.auth.uid
-        && incoming().read == false
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && !isBlockedPair(request.auth.uid, request.resource.data.recipientUid);
-      allow update: if isValidId(notificationId)
-        && isCommunityParticipant()
-        && isValidCommunityNotification(incoming(), notificationId)
-        && existing().recipientUid == request.auth.uid
-        && incoming().id == existing().id
-        && incoming().recipientUid == existing().recipientUid
-        && incoming().actorUid == existing().actorUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
-      allow delete: if isValidId(notificationId)
-        && isCommunityParticipant()
-        && (existing().recipientUid == request.auth.uid || isAdmin());
+      allow read, write: if false;
     }
 
     match /blocks/{blockId} {

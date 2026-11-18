@@ -814,22 +814,19 @@
     },
     "CommunityNotification": {
       "title": "CommunityNotification",
-      "description": "In-app Campus Community notification for likes, replies, follows, group invites, and faculty verification.",
+      "description": "In-app Campus Community notification stored under users/{uid}/notifications/{id} for likes, replies, follows, group invites, and faculty verification.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["like", "reply", "follow", "group_invite", "faculty_verification"] },
         "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "type": { "type": "string", "enum": ["like", "comment", "follow", "group_invite", "faculty_verify"] },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 40 },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "message": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 140 },
         "read": { "type": "boolean" },
-        "createdAtIso": { "type": "string", "maxLength": 40 },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "recipientUid", "actorUid", "actorName", "type", "targetId", "message", "read", "createdAtIso", "createdAt", "updatedAt"]
+      "required": ["type", "actorUid", "actorName", "targetType", "targetId", "text", "read", "createdAt"]
     },
     "CommunityBlock": {
       "title": "CommunityBlock",
@@ -1081,15 +1078,15 @@
     },
     "/stats_daily/{dateId}": {
       "schema": { "$ref": "#/entities/DailyStats" },
-      "description": "Server-aggregated privacy-safe daily counters keyed by yyyy-mm-dd. Client writes are disabled; readable only by staff or admin."
+      "description": "Aggregated privacy-safe daily counters keyed by yyyy-mm-dd with strict zero-PII schema rules; readable only by staff or admin."
     },
     "/enrollments/{userId}": {
       "schema": { "$ref": "#/entities/EnrollmentRecord" },
-      "description": "Course selection, simulated fee status, and SHA-256 numeric unlock code hash per verified Google user."
+      "description": "Demo-grade verification course selection, simulated fee status, and SHA-256 numeric unlock code hash per verified Google user."
     },
     "/roster_lookup/{rollNumber}": {
       "schema": { "$ref": "#/entities/RosterLookup" },
-      "description": "Zero-PII roll number existence index for verifying student roll numbers."
+      "description": "Zero-PII roll number existence index for verifying student roll numbers (verified sign-in required)."
     },
     "/roster/{rollNumber}": {
       "schema": { "$ref": "#/entities/RosterEntry" },
@@ -1097,7 +1094,7 @@
     },
     "/student_links/{userId}": {
       "schema": { "$ref": "#/entities/StudentLink" },
-      "description": "Verified mapping from Google auth UID to numeric student roll number, written only after numeric code verification."
+      "description": "Demo-grade verification mapping from Google auth UID to numeric student roll number."
     },
     "/student_records/{rollNumber}": {
       "schema": { "$ref": "#/entities/StudentRecord" },
@@ -1139,9 +1136,9 @@
       "schema": { "$ref": "#/entities/CommunityTopic" },
       "description": "Official Campus Community topic threads (Academics, Placements, Tech, Careers, Campus life, Well-being)."
     },
-    "/notifications/{notificationId}": {
+    "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/CommunityNotification" },
-      "description": "Private in-app notifications for likes, replies, follows, group invites, and faculty verification."
+      "description": "Private user in-app notifications for likes, replies, follows, group invites, and faculty verification."
     },
     "/blocks/{blockId}": {
       "schema": { "$ref": "#/entities/CommunityBlock" },

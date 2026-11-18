@@ -1,80 +1,70 @@
-export type ClientDailyStatEventName =
-  | 'chat_started'
-  | 'message_sent'
-  | 'mode_used'
-  | 'language_used'
-  | 'thumbs_up'
-  | 'thumbs_down'
-  | 'answer_not_available'
-  | 'escalation_created'
-  | 'voice_callback_requested'
-  | 'voice_callback_result'
-  | 'eligibility_check_run'
-  | 'matchmaker_completed'
-  | 'resolver_situation_chosen'
-  | 'resolver_resolved'
-  | 'resolver_escalated'
-  | 'document_check_started'
-  | 'document_check_completed'
-  | 'checklist_tracker_created'
-  | 'assessment_started'
-  | 'assessment_section_reached'
-  | 'assessment_completed'
-  | 'assessment_abandoned'
-  | 'programmes_recommended'
-  | 'report_downloaded'
-  | 'report_shared'
-  | 'student_login_attempt'
-  | 'student_login_failure'
-  | 'community_joined'
-  | 'community_post_created'
-  | 'community_report_submitted'
-  | 'community_moderation_action'
-  | 'delete_my_data_requested';
+import { doc, increment, serverTimestamp, setDoc } from 'firebase/firestore';
+import { db } from '../firebase';
+import {
+  buildCounterDelta,
+  getStatsDateKey,
+  sanitizeAnalyticsPayload,
+  type DailyStatDimensions,
+  type DailyStatEventName,
+} from './dailyStatsSanitizer';
 
-export interface ClientDailyStatDimensions {
-  mode?: string;
-  language?: string;
-  topic?: string;
-  category?: string;
-  result?: string;
-  programme?: string;
-  programmes?: string[];
-  outcome?: string;
-  situation?: string;
-  trackerType?: string;
-  section?: string;
-  stage?: string;
-  level?: string;
-  action?: string;
-  postType?: string;
-  reason?: string;
-  scope?: string;
-}
+export type { DailyStatDimensions, DailyStatEventName };
 
+/**
+ * Starter Tier client-side privacy-safe daily counter incrementor.
+ * Never sends chat text, file content, or personal identifiers (zero PII).
+ * Writes directly to Firestore `stats_daily/{yyyy-mm-dd}` using atomic increments
+ * validated by strict `firestore.rules` schema checks.
+ */
 export function trackDailyStat(
-  event: ClientDailyStatEventName,
-  dimensions: ClientDailyStatDimensions = {},
-  options: { beacon?: boolean } = {},
+  event: DailyStatEventName,
+  dimensions: DailyStatDimensions = {},
+  _options?: { beacon?: boolean },
 ): void {
   if (typeof window === 'undefined') return;
+
   try {
-    const body = JSON.stringify({ event, ...dimensions });
-    if (options.beacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-      const blob = new Blob([body], { type: 'application/json' });
-      const queued = navigator.sendBeacon('/api/analytics/event', blob);
-      if (queued) return;
+    const sanitized = sanitizeAnalyticsPayload({
+      event,
+      ...dimensions,
+    });
+    if (!sanitized.ok) return;
+
+    const dateKey = getStatsDateKey();
+    const delta = buildCounterDelta(sanitized.event, sanitized.dimensions);
+
+    const totalUpdates: Record<string, unknown> = {};
+    for (const [field, count] of Object.entries(delta.totals)) {
+      if (typeof count === 'number' && count > 0) {
+        totalUpdates[field] = increment(count);
+      }
+    }
+    if (Object.keys(totalUpdates).length === 0) return;
+
+    const payload: Record<string, unknown> = {
+      date: dateKey,
+      updatedAt: serverTimestamp(),
+      updatedAtIso: new Date().toISOString(),
+      totals: totalUpdates,
+    };
+
+    for (const [mapName, entries] of Object.entries(delta.maps)) {
+      if (!entries) continue;
+      const mapUpdates: Record<string, unknown> = {};
+      for (const [key, count] of Object.entries(entries)) {
+        if (typeof count === 'number' && count > 0) {
+          mapUpdates[key] = increment(count);
+        }
+      }
+      if (Object.keys(mapUpdates).length > 0) {
+        payload[mapName] = mapUpdates;
+      }
     }
 
-    void fetch('/api/analytics/event', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-      keepalive: true,
-    }).catch(() => {
-      // Never block UI or surface telemetry errors
+    void setDoc(doc(db, 'stats_daily', dateKey), payload, { merge: true }).catch(() => {
+      // Analytics counters must never block or interrupt user flows
     });
   } catch {
-    // Ignore client telemetry failure
+    // Non-blocking telemetry
   }
 }
