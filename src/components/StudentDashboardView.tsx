@@ -250,11 +250,11 @@ export function StudentDashboardView({
       setIssueNewRollDraft(false);
       if (res.rollNumberChanged) {
         setCourseFeedback(
-          `Course changed to ${draftCourseObj.name}. A new roll number was emailed to ${res.maskedEmail || 'your inbox'}.`,
+          `Course changed to ${draftCourseObj.name}. A new roll or admission number was emailed to ${res.maskedEmail || 'your inbox'}.`,
         );
       } else {
         setCourseFeedback(
-          `Course updated to ${draftCourseObj.name}. Your roll number stays the same.`,
+          `Course updated to ${draftCourseObj.name}. Your roll or admission number stays the same.`,
         );
       }
     } catch (err) {
@@ -500,8 +500,8 @@ export function StudentDashboardView({
                     </h2>
                     <p className="max-w-2xl text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                       Sign in with Google, choose your course &amp; complete the demo fee
-                      step in Admission Helpdesk to receive your roll number via Gmail, then
-                      enter it to unlock your dashboard.
+                      step in Admission Helpdesk to receive your roll or admission number via Gmail, then
+                      enter it to unlock student services.
                     </p>
                   </div>
                 </div>
@@ -632,7 +632,7 @@ export function StudentDashboardView({
                           onClick={() => void onUnlinkStudent()}
                           className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-300"
                         >
-                          Lock Portal / Unlink Roll Number
+                          Lock Portal / Unlink Roll or Admission Number
                         </button>
                       </div>
                     )}
@@ -649,7 +649,7 @@ export function StudentDashboardView({
                     </div>
                     <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-700 dark:bg-slate-800/40">
                       <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Roll Number
+                        Roll or Admission Number
                       </p>
                       <p className="mt-1 font-mono text-xs font-bold text-krmu-navy dark:text-krmu-gold">
                         {studentRecord.rollNumber}
@@ -682,7 +682,7 @@ export function StudentDashboardView({
                           <span>Change course</span>
                         </h3>
                         <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                          Choose a different KRMU programme. Your roll number{' '}
+                          Choose a different KRMU programme. Your roll or admission number{' '}
                           <strong className="font-mono">{studentRecord.rollNumber}</strong>{' '}
                           stays the same unless you choose to get a new one.
                         </p>
@@ -757,7 +757,7 @@ export function StudentDashboardView({
                               className="mt-0.5 h-4 w-4 shrink-0 rounded accent-krmu-navy dark:accent-krmu-gold"
                             />
                             <span>
-                              Get a new roll number (we will email the new code and require
+                              Get a new roll or admission number (we will email the new code and require
                               re-verification; leave unchecked to keep{' '}
                               <strong className="font-mono">{studentRecord.rollNumber}</strong>)
                             </span>
@@ -1144,7 +1144,7 @@ export function StudentDashboardView({
                           <span>Change course</span>
                         </h3>
                         <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                          Current Course: <strong>{studentRecord.programme}</strong> · Roll
+                          Current Course: <strong>{studentRecord.programme}</strong> · Roll or Admission
                           Number: <strong className="font-mono">{studentRecord.rollNumber}</strong>
                         </p>
                       </div>
@@ -1197,7 +1197,7 @@ export function StudentDashboardView({
                             className="mt-0.5 h-4 w-4 shrink-0 rounded accent-krmu-navy dark:accent-krmu-gold"
                           />
                           <span>
-                            Get a new roll number (otherwise you keep{' '}
+                            Get a new roll or admission number (otherwise you keep{' '}
                             <strong className="font-mono">{studentRecord.rollNumber}</strong>)
                           </span>
                         </label>

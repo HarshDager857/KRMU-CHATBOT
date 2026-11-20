@@ -165,8 +165,10 @@ import {
   saveUserProfileToFirestore,
   unlinkStudentAccount,
   updateEscalationStatusInFirestore,
+  verifyPortalCode,
 } from './utils/platformFirebase';
 import type { ProgrammeCatalogItem } from './utils/programmeCatalog';
+import { resolveDirectPlatformRoute } from './utils/routeAccess';
 
 function formatTime(date = new Date()): string {
   return date.toLocaleTimeString('en-IN', {
@@ -204,6 +206,7 @@ function detectChipTargetMode(text: string, copy: UiCopy): JourneyMode | null {
     trimmed === 'Smart Eligibility Checker' ||
     trimmed === 'Open Eligibility Checker' ||
     trimmed === 'Compare programmes' ||
+    trimmed === 'Resend roll or admission number' ||
     trimmed === 'Resend my roll number'
   ) {
     return 'admission';
@@ -420,6 +423,8 @@ export default function App() {
     displayName: string;
   } | null>(null);
   const [userAccount, setUserAccount] = useState<UserAccountRecord | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [portalReady, setPortalReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [trustPageOpen, setTrustPageOpen] = useState(false);
@@ -524,6 +529,7 @@ export default function App() {
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const authSeqRef = useRef(0);
   const webCallRef = useRef<BolnaWebCall | null>(null);
   const webCallInFlightRef = useRef(false);
   const sessionErrorSummaryRef = useRef<string | null>(null);
@@ -543,7 +549,9 @@ export default function App() {
   );
 
   const isPortalUnlocked = Boolean(
-    hasPrivilegedAccess || studentLink || enrollmentStatus?.portalUnlocked,
+    hasPrivilegedAccess ||
+      (signedInUser &&
+        (studentLink || enrollmentStatus?.portalUnlocked || userAccount?.portalUnlocked)),
   );
 
   const onboardingTotalCount = NEW_STUDENT_ONBOARDING_STEPS.length;
@@ -695,6 +703,7 @@ export default function App() {
   useEffect(() => {
     const canListen = Boolean(
       signedInUser &&
+        isPortalUnlocked &&
         (studentLink !== null || hasPrivilegedAccess || platformView === 'campus_community'),
     );
     if (!canListen || !signedInUser) {
@@ -718,11 +727,12 @@ export default function App() {
     return () => {
       unsub();
     };
-  }, [hasPrivilegedAccess, platformView, signedInUser, studentLink]);
+  }, [hasPrivilegedAccess, isPortalUnlocked, platformView, signedInUser, studentLink]);
 
   // Listen to Firebase Auth state & hydrate signed-in user's Firestore account/profile/trackers
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      const seq = ++authSeqRef.current;
       if (!fbUser) {
         setCachedGoogleAccessToken(null);
         setSignedInUser(null);
@@ -737,21 +747,26 @@ export default function App() {
         setEnrollmentStatus(null);
         setResendCardCooldownSeconds(0);
         setResendCardStatusNote(null);
+        setAuthReady(true);
+        setPortalReady(true);
         return;
       }
 
+      setPortalReady(false);
       const basicUser = {
         uid: fbUser.uid,
         email: fbUser.email || '',
         displayName: fbUser.displayName || fbUser.email || 'KRMU User',
       };
       setSignedInUser(basicUser);
+      setAuthReady(true);
 
       try {
         const account = await ensureUserAccountOnSignIn(fbUser, {
           ageVerified18Plus: true,
           consentAccepted: true,
         });
+        if (seq !== authSeqRef.current) return;
         setUserAccount(account);
 
         const [remoteProfile, remoteTrackers, portalState] = await Promise.all([
@@ -759,6 +774,7 @@ export default function App() {
           loadUserTrackersFromFirestore(fbUser.uid),
           fetchPortalStatus().catch(() => null),
         ]);
+        if (seq !== authSeqRef.current) return;
 
         if (remoteProfile) {
           setStudentProfile(remoteProfile);
@@ -804,36 +820,159 @@ export default function App() {
           'Unable to sync account state:',
           err instanceof Error ? err.message : String(err),
         );
+      } finally {
+        if (seq === authSeqRef.current) {
+          setPortalReady(true);
+        }
       }
     });
 
     return () => unsub();
   }, []);
 
+  const handleReturnHomeClean = useCallback(() => {
+    setPlatformView('hub');
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      for (const key of ['view', 'module', 'page', 'tab']) {
+        url.searchParams.delete(key);
+      }
+      window.history.replaceState({}, '', `/${url.search}`);
+    }
+  }, []);
+
+  const evaluateDirectRoute = useCallback(() => {
+    if (typeof window === 'undefined' || !authReady || !portalReady) return;
+    const resolution = resolveDirectPlatformRoute({
+      pathname: window.location.pathname,
+      search: window.location.search,
+      hash: window.location.hash,
+      isSignedIn: Boolean(signedInUser),
+      isVerifiedOrPrivileged: isPortalUnlocked,
+    });
+    if (!resolution.requestedTarget) return;
+
+    if (resolution.shouldRedirectHome) {
+      handleReturnHomeClean();
+      return;
+    }
+
+    if (resolution.shouldShowNotFound) {
+      setPlatformView('not_found');
+      return;
+    }
+
+    if (resolution.resolvedView) {
+      setPlatformView(resolution.resolvedView);
+    }
+  }, [authReady, handleReturnHomeClean, isPortalUnlocked, portalReady, signedInUser]);
+
+  useEffect(() => {
+    evaluateDirectRoute();
+  }, [evaluateDirectRoute]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onNav = () => evaluateDirectRoute();
+    window.addEventListener('popstate', onNav);
+    window.addEventListener('hashchange', onNav);
+    return () => {
+      window.removeEventListener('popstate', onNav);
+      window.removeEventListener('hashchange', onNav);
+    };
+  }, [evaluateDirectRoute]);
+
+  useEffect(() => {
+    if (!authReady || !portalReady) return;
+    if (
+      (platformView === 'student_dashboard' || platformView === 'campus_community') &&
+      !isPortalUnlocked
+    ) {
+      if (!signedInUser) {
+        handleReturnHomeClean();
+      } else {
+        setPlatformView('not_found');
+      }
+    }
+  }, [authReady, handleReturnHomeClean, isPortalUnlocked, platformView, portalReady, signedInUser]);
+
+  useEffect(() => {
+    if (platformView === 'not_found') {
+      document.title = 'Page not found — KRMU Campus Platform';
+      return;
+    }
+    if (platformView === 'student_dashboard' && isPortalUnlocked) {
+      document.title = 'Student Dashboard — KRMU Campus Platform';
+      return;
+    }
+    if (platformView === 'campus_community' && isPortalUnlocked) {
+      document.title = 'Campus Community — KRMU Campus Platform';
+      return;
+    }
+    if (platformView === 'assessment') {
+      document.title = 'Career-Fit Assessment — KRMU Campus Platform';
+      return;
+    }
+    if (platformView === 'helpdesk') {
+      document.title = 'Admission Helpdesk — KRMU Campus Platform';
+      return;
+    }
+    document.title = 'KRMU Campus Platform — Admission Helpdesk & Career-Fit Assessment';
+  }, [isPortalUnlocked, platformView]);
+
   const openTrustPage = useCallback((page: TrustPageId) => {
     setTrustPageInitialTab(page);
     setTrustPageOpen(true);
   }, []);
 
+  const openUnlockPopup = useCallback(() => {
+    setUnlockTargetModule(null);
+    setStudentLoginOpen(true);
+  }, []);
+
+  const handleVerifyRollNumberFromCard = useCallback(async (code: string) => {
+    const result = await verifyPortalCode(code);
+    setStudentAuthErrorInfo(null);
+    setStudentLink(result.link);
+    setStudentRecord(result.record);
+    setEnrollmentStatus(result.status);
+    setUserAccount((prev) =>
+      prev
+        ? {
+            ...prev,
+            portalUnlocked: true,
+            enrolledRollNumber: result.link.rollNumber,
+          }
+        : prev,
+    );
+    if (auth.currentUser) {
+      setStudentTicketsLoading(true);
+      void listStudentServiceTickets(auth.currentUser.uid)
+        .then((tickets) => setStudentTickets(tickets))
+        .catch(() => {})
+        .finally(() => setStudentTicketsLoading(false));
+    }
+  }, []);
+
   const handleOpenModule = useCallback(
     (target: Exclude<PlatformView, 'hub'>) => {
-      void logAnalyticsEvent('module_opened', { module: target });
+      if (target === 'not_found') {
+        setPlatformView('not_found');
+        return;
+      }
       if (target === 'helpdesk' || target === 'assessment') {
+        void logAnalyticsEvent('module_opened', { module: target });
         setPlatformView(target);
         return;
       }
-      if (hasPrivilegedAccess) {
+      if (isPortalUnlocked) {
+        void logAnalyticsEvent('module_opened', { module: target });
         setPlatformView(target);
         return;
       }
-      if (!signedInUser || (!studentLink && !enrollmentStatus?.portalUnlocked)) {
-        setUnlockTargetModule(target);
-        setStudentLoginOpen(true);
-        return;
-      }
-      setPlatformView(target);
+      setPlatformView(signedInUser ? 'not_found' : 'hub');
     },
-    [enrollmentStatus?.portalUnlocked, hasPrivilegedAccess, signedInUser, studentLink],
+    [isPortalUnlocked, signedInUser],
   );
 
   const performGoogleSignIn = useCallback(
@@ -927,8 +1066,15 @@ export default function App() {
     await unlinkStudentAccount(signedInUser.uid, studentLink);
     setStudentLink(null);
     setStudentRecord(null);
+    setStudentTickets([]);
     setEnrollmentStatus((prev) =>
       prev ? { ...prev, portalUnlocked: false, codeIssued: false, enrolledRollNumber: null } : null,
+    );
+    setUserAccount((prev) =>
+      prev ? { ...prev, portalUnlocked: false, enrolledRollNumber: null } : prev,
+    );
+    setPlatformView((curr) =>
+      curr === 'student_dashboard' || curr === 'campus_community' ? 'hub' : curr,
     );
   }, [signedInUser, studentLink]);
 
@@ -1020,7 +1166,7 @@ export default function App() {
 
       setEnrollmentStatus(res.status);
       setResendCardCooldownSeconds(res.status.cooldownRemainingSeconds || 60);
-      const note = `A new roll number was emailed to ${res.maskedEmail}. Check spam if you don't see it.`;
+      const note = `A new roll or admission number was emailed to ${res.maskedEmail}. Check spam if you don't see it.`;
       setResendCardStatusNote(note);
       return note;
     } catch (err) {
@@ -1030,7 +1176,7 @@ export default function App() {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Unable to resend your roll number right now.';
+          : 'Unable to resend your roll or admission number right now.';
       setResendCardStatusNote(msg);
       return msg;
     } finally {
@@ -1276,10 +1422,27 @@ export default function App() {
     setTourOpen(true);
   }, []);
 
+  const visibleTourSteps = useMemo(() => {
+    const rawSteps = uiCopy.platform.tour.steps;
+    if (isPortalUnlocked) return rawSteps;
+    return rawSteps.filter(
+      (step) =>
+        step.moduleKey === 'overview' ||
+        step.moduleKey === 'helpdesk' ||
+        step.moduleKey === 'assessment',
+    );
+  }, [isPortalUnlocked, uiCopy.platform.tour.steps]);
+
+  useEffect(() => {
+    if (tourStep >= visibleTourSteps.length && visibleTourSteps.length > 0) {
+      setTourStep(visibleTourSteps.length - 1);
+    }
+  }, [tourStep, visibleTourSteps.length]);
+
   const highlightedTourModule = useMemo(() => {
     if (!tourOpen || platformView !== 'hub') return null;
-    return uiCopy.platform.tour.steps[tourStep]?.moduleKey ?? null;
-  }, [platformView, tourOpen, tourStep, uiCopy.platform.tour.steps]);
+    return visibleTourSteps[tourStep]?.moduleKey ?? null;
+  }, [platformView, tourOpen, tourStep, visibleTourSteps]);
 
   const handleDemoScriptJump = useCallback(
     (target: DemoScriptTarget) => {
@@ -1664,8 +1827,8 @@ export default function App() {
           openEligibilityChecker('compare');
           return;
         }
-        if (prompt === 'Resend my roll number') {
-          autoSwitchModeForItem('admission', 'Resend my roll number');
+        if (prompt === 'Resend roll or admission number' || prompt === 'Resend my roll number') {
+          autoSwitchModeForItem('admission', 'Resend roll or admission number');
           setShowHomeScreen(false);
           void handleResendRollNumber().then((note) => {
             if (!note) return;
@@ -1837,9 +2000,15 @@ export default function App() {
       try {
         const effectiveJourneyMode =
           options?.forceJourneyMode ?? detectedChipMode ?? journeyMode;
+        const idToken = auth.currentUser
+          ? await auth.currentUser.getIdToken().catch(() => null)
+          : null;
         const response = await fetch('/api/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
           body: JSON.stringify({
             message: prompt,
             history: historyPayload,
@@ -1847,6 +2016,7 @@ export default function App() {
             studentProfile,
             language: voiceLang === 'hi-IN' ? 'HI' : 'EN',
             isRetry: Boolean(options?.isRetry),
+            unlocked: isPortalUnlocked,
           }),
           signal: controller.signal,
         });
@@ -2118,6 +2288,7 @@ export default function App() {
       handleResendRollNumber,
       handleStartCounsellor,
       handleUpdateStudentProfile,
+      isPortalUnlocked,
       isStreaming,
       journeyMode,
       messages,
@@ -2137,6 +2308,7 @@ export default function App() {
         chipOrQuestion === 'Smart Eligibility Checker' ||
         chipOrQuestion === 'Open Eligibility Checker' ||
         chipOrQuestion === 'Compare programmes' ||
+        chipOrQuestion === 'Resend roll or admission number' ||
         chipOrQuestion === 'Resend my roll number'
       ) {
         return chipOrQuestion;
@@ -2455,7 +2627,7 @@ export default function App() {
             voiceLang={voiceLang}
             onChangeVoiceLang={handleChangeLanguage}
             platformView={platformView}
-            onReturnToHub={() => setPlatformView('hub')}
+            onReturnToHub={handleReturnHomeClean}
             signedInUser={signedInUser}
             userAccount={userAccount}
             onRequestSignIn={handleRequestSignIn}
@@ -2466,7 +2638,10 @@ export default function App() {
             onOpenDemoScript={isAdmin ? () => setDemoScriptOpen(true) : undefined}
             unreadNotifCount={unreadNotifCount}
             unreadNotifBadge={unreadNotifBadge}
+            modulesVisible={isPortalUnlocked}
+            onOpenStudentLogin={openUnlockPopup}
             onOpenCommunitySubView={(subView) => {
+              if (!isPortalUnlocked) return;
               setPlatformView('campus_community');
               setCommunitySubView(subView);
             }}
@@ -2523,6 +2698,7 @@ export default function App() {
               studentLink={studentLink}
               enrollmentStatus={enrollmentStatus}
               hasPrivilegedAccess={hasPrivilegedAccess}
+              modulesVisible={isPortalUnlocked}
               uiCopy={uiCopy}
               isAdmin={isAdmin}
               onOpenDemoScript={isAdmin ? () => setDemoScriptOpen(true) : undefined}
@@ -2558,7 +2734,7 @@ export default function App() {
               uiCopy={uiCopy}
             />
           </main>
-        ) : platformView === 'student_dashboard' ? (
+        ) : platformView === 'student_dashboard' && isPortalUnlocked ? (
           <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto chat-scroll focus:outline-none">
             <StudentDashboardView
               signedInUser={signedInUser}
@@ -2568,13 +2744,10 @@ export default function App() {
               serviceTickets={studentTickets}
               ticketsLoading={studentTicketsLoading}
               isPrivilegedPreview={hasPrivilegedAccess}
-              onOpenStudentLogin={() => {
-                setUnlockTargetModule('student_dashboard');
-                setStudentLoginOpen(true);
-              }}
+              onOpenStudentLogin={openUnlockPopup}
               onUnlinkStudent={handleUnlinkStudent}
               onChangeCourse={handleChangeStudentCourse}
-              onBackToHub={() => setPlatformView('hub')}
+              onBackToHub={handleReturnHomeClean}
               onCreateServiceTicket={handleCreateServiceTicket}
               messages={messages}
               isStreaming={isStreaming}
@@ -2616,24 +2789,50 @@ export default function App() {
               }}
             />
           </main>
-        ) : platformView === 'campus_community' ? (
+        ) : platformView === 'campus_community' && isPortalUnlocked ? (
           <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto chat-scroll focus:outline-none">
             <CampusCommunityView
               signedInUser={signedInUser}
               userAccount={userAccount}
               studentLink={studentLink}
               studentRecord={studentRecord}
-              onOpenStudentLogin={() => {
-                setUnlockTargetModule('campus_community');
-                setStudentLoginOpen(true);
-              }}
-              onBackToHub={() => setPlatformView('hub')}
+              onOpenStudentLogin={openUnlockPopup}
+              onBackToHub={handleReturnHomeClean}
               uiCopy={uiCopy}
               unreadNotifCount={unreadNotifCount}
               unreadNotifBadge={unreadNotifBadge}
               externalSubView={communitySubView}
               onExternalSubViewConsumed={() => setCommunitySubView(null)}
             />
+          </main>
+        ) : platformView === 'not_found' ||
+          platformView === 'student_dashboard' ||
+          platformView === 'campus_community' ? (
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className="flex min-h-0 flex-1 flex-col items-center justify-center bg-slate-50 px-4 py-12 text-center focus:outline-none dark:bg-slate-950"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs dark:border-slate-800 dark:bg-slate-900 space-y-4">
+              <p className="font-mono text-xs font-bold uppercase tracking-widest text-slate-400">
+                404
+              </p>
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-krmu-navy dark:text-white">
+                Page not found
+              </h1>
+              <p className="text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                The page you requested could not be found.
+              </p>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={handleReturnHomeClean}
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-krmu-navy px-5 py-2 text-xs sm:text-sm font-semibold text-white transition-colors hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950 dark:hover:bg-krmu-gold-hover"
+                >
+                  Return to Platform Hub
+                </button>
+              </div>
+            </div>
           </main>
         ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -2665,6 +2864,8 @@ export default function App() {
             webCallActive={webCallActive}
             bolnaCallEnabled={bolnaCallEnabled}
             hasSelectedCourse={hasSelectedCourse}
+            isPortalUnlocked={isPortalUnlocked}
+            onOpenStudentLogin={openUnlockPopup}
             disabled={isStreaming}
             journeyMode={journeyMode}
             uiCopy={uiCopy}
@@ -2766,6 +2967,7 @@ export default function App() {
                   onOpenUniversitySetup={() => setUniversitySetupOpen(true)}
                   onOpenFirstDayGuide={() => setFirstDayGuideOpen(true)}
                   onOpenStudentDashboard={() => handleOpenModule('student_dashboard')}
+                  onOpenStudentLogin={openUnlockPopup}
                   disabled={isStreaming}
                 />
               </div>
@@ -2863,7 +3065,9 @@ export default function App() {
                               !enrollmentStatus.portalUnlocked &&
                               !studentLink,
                           )}
-                          onOpenStudentDashboardFromCard={() => handleOpenModule('student_dashboard')}
+                          isPortalUnlocked={isPortalUnlocked}
+                          onVerifyRollNumberFromCard={handleVerifyRollNumberFromCard}
+                          onOpenUnlockModalFromCard={openUnlockPopup}
                           onResendRollNumberFromCard={async () => {
                             await handleResendRollNumber();
                           }}
@@ -3053,6 +3257,7 @@ export default function App() {
         onClose={() => setTrustPageOpen(false)}
         signedInUser={signedInUser}
         onDeleteMyData={handleDeleteMyData}
+        modulesVisible={isPortalUnlocked}
         uiCopy={uiCopy}
       />
 
@@ -3101,10 +3306,11 @@ export default function App() {
 
         <GuidedTourModal
           isOpen={tourOpen && platformView === 'hub'}
-          stepIndex={tourStep}
+          stepIndex={Math.min(tourStep, Math.max(0, visibleTourSteps.length - 1))}
           onStepChange={setTourStep}
           onSkip={handleDismissTour}
           onFinish={handleDismissTour}
+          modulesVisible={isPortalUnlocked}
           uiCopy={uiCopy}
         />
 
@@ -3130,7 +3336,7 @@ export default function App() {
             setJourneyMode('admission');
             saveJourneyMode('admission');
             setShowHomeScreen(false);
-            const confirmText = `Your course (**${programmeName}**) and demo fee step are confirmed. Your roll number has been emailed to **${maskedEmail}**.`;
+            const confirmText = `Your course (**${programmeName}**) and demo fee step are confirmed. Your roll or admission number has been sent to **${maskedEmail}**. Enter it to unlock student services.`;
             setMessages((prev) => [
               ...prev,
               {
@@ -3147,10 +3353,9 @@ export default function App() {
               },
             ]);
           }}
-          onOpenUnlockForModule={(mod) => {
+          onOpenUnlockModal={() => {
             setCourseEnrollmentOpen(false);
-            setUnlockTargetModule(mod);
-            setStudentLoginOpen(true);
+            openUnlockPopup();
           }}
         />
 
@@ -3174,6 +3379,15 @@ export default function App() {
             setStudentLink(link);
             setStudentRecord(record);
             setEnrollmentStatus(status);
+            setUserAccount((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    portalUnlocked: true,
+                    enrolledRollNumber: link.rollNumber,
+                  }
+                : prev,
+            );
             if (auth.currentUser) {
               setStudentTicketsLoading(true);
               void listStudentServiceTickets(auth.currentUser.uid)

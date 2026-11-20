@@ -1873,7 +1873,9 @@ async function startServer() {
         segment
           .replace(/\[\[OPEN[a-zA-Z0-9_:-]*(?:\s*:\s*[^\]]*)?\]\]/gi, '')
           .replace(/\bstudent\s+dashboard\b/gi, 'student services for admitted students')
-          .replace(/\bcampus\s+community\b/gi, 'student services for admitted students');
+          .replace(/\bcampus\s+community\b/gi, 'student services for admitted students')
+          .replace(/छात्र\s*डैशबोर्ड/g, 'प्रवेशित छात्रों की सेवाएं')
+          .replace(/कैंपस\s*कम्युनिटी/g, 'प्रवेशित छात्रों की सेवाएं');
 
       for await (const chunk of stream) {
         if (clientDisconnected || timedOut) break;
@@ -1885,7 +1887,7 @@ async function startServer() {
           totalChars += text.length;
           if (!unlocked) {
             lockedBuffer = sanitizeLockedSegment(`${lockedBuffer}${text}`);
-            const holdback = 24;
+            const holdback = 36;
             if (lockedBuffer.length > holdback) {
               const safeOut = lockedBuffer.slice(0, lockedBuffer.length - holdback);
               lockedBuffer = lockedBuffer.slice(lockedBuffer.length - holdback);

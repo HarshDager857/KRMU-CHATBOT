@@ -23,7 +23,8 @@ export type PlatformView =
   | 'helpdesk'
   | 'assessment'
   | 'student_dashboard'
-  | 'campus_community';
+  | 'campus_community'
+  | 'not_found';
 
 export type TrustPageId = 'about' | 'privacy' | 'terms' | 'community_guidelines';
 

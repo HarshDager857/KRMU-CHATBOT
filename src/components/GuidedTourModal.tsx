@@ -25,6 +25,7 @@ interface GuidedTourModalProps {
   onStepChange: (nextIndex: number) => void;
   onSkip: () => void;
   onFinish: () => void;
+  modulesVisible?: boolean;
   uiCopy: UiCopy;
 }
 
@@ -42,10 +43,25 @@ export function GuidedTourModal({
   onStepChange,
   onSkip,
   onFinish,
+  modulesVisible = false,
   uiCopy,
 }: GuidedTourModalProps) {
   const nextBtnRef = useRef<HTMLButtonElement | null>(null);
-  const steps = uiCopy.platform.tour.steps;
+  const rawSteps = uiCopy.platform.tour.steps;
+  const steps = modulesVisible
+    ? rawSteps
+    : rawSteps
+        .filter(
+          (step) =>
+            step.moduleKey === 'overview' ||
+            step.moduleKey === 'helpdesk' ||
+            step.moduleKey === 'assessment',
+        )
+        .map((step) =>
+          step.moduleKey === 'overview'
+            ? { ...step, description: uiCopy.platform.tour.overviewPublicDescription }
+            : step,
+        );
   const totalSteps = steps.length;
   const safeIndex = Math.max(0, Math.min(stepIndex, totalSteps - 1));
   const current = steps[safeIndex];

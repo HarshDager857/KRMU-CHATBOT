@@ -18,6 +18,7 @@ interface TrustPagesModalProps {
   onClose: () => void;
   signedInUser: { uid: string; email: string; displayName: string } | null;
   onDeleteMyData: () => Promise<void>;
+  modulesVisible?: boolean;
   uiCopy?: UiCopy;
 }
 
@@ -34,22 +35,34 @@ export function TrustPagesModal({
   onClose,
   signedInUser,
   onDeleteMyData,
+  modulesVisible = false,
   uiCopy = UI_TRANSLATIONS['en-IN'],
 }: TrustPagesModalProps) {
-  const [activeTab, setActiveTab] = useState<TrustPageId>(initialTab);
+  const safeInitialTab: TrustPageId =
+    !modulesVisible && initialTab === 'community_guidelines' ? 'about' : initialTab;
+  const [activeTab, setActiveTab] = useState<TrustPageId>(safeInitialTab);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const trustCopy = uiCopy.platform.trust;
+  const visibleTabs = modulesVisible
+    ? TRUST_TAB_ORDER
+    : TRUST_TAB_ORDER.filter((tab) => tab !== 'community_guidelines');
 
   useEffect(() => {
     if (isOpen) {
-      setActiveTab(initialTab);
+      setActiveTab(safeInitialTab);
       setConfirmDeleteOpen(false);
       setDeleteError(null);
     }
-  }, [isOpen, initialTab]);
+  }, [isOpen, safeInitialTab]);
+
+  useEffect(() => {
+    if (!modulesVisible && activeTab === 'community_guidelines') {
+      setActiveTab('about');
+    }
+  }, [activeTab, modulesVisible]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -65,15 +78,13 @@ export function TrustPagesModal({
   if (!isOpen) return null;
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const idx = TRUST_TAB_ORDER.indexOf(activeTab);
+    const idx = Math.max(0, visibleTabs.indexOf(activeTab));
     if (event.key === 'ArrowRight') {
       event.preventDefault();
-      setActiveTab(TRUST_TAB_ORDER[(idx + 1) % TRUST_TAB_ORDER.length]);
+      setActiveTab(visibleTabs[(idx + 1) % visibleTabs.length]);
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      setActiveTab(
-        TRUST_TAB_ORDER[(idx - 1 + TRUST_TAB_ORDER.length) % TRUST_TAB_ORDER.length],
-      );
+      setActiveTab(visibleTabs[(idx - 1 + visibleTabs.length) % visibleTabs.length]);
     }
   };
 
@@ -179,20 +190,22 @@ export function TrustPagesModal({
             <Scale className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{trustCopy.tabs.terms}</span>
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'community_guidelines'}
-            onClick={() => setActiveTab('community_guidelines')}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-              activeTab === 'community_guidelines'
-                ? 'bg-krmu-navy text-white dark:bg-krmu-gold dark:text-slate-950'
-                : 'text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{trustCopy.tabs.community_guidelines}</span>
-          </button>
+          {modulesVisible && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'community_guidelines'}
+              onClick={() => setActiveTab('community_guidelines')}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === 'community_guidelines'
+                  ? 'bg-krmu-navy text-white dark:bg-krmu-gold dark:text-slate-950'
+                  : 'text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{trustCopy.tabs.community_guidelines}</span>
+            </button>
+          )}
         </div>
 
         {/* Content */}
@@ -211,7 +224,9 @@ export function TrustPagesModal({
                   What this platform is
                 </h3>
                 <p>
-                  KRMU Campus Platform brings together Kavya (the K.R. Mangalam University Admissions &amp; New Student Helpdesk) alongside an early Career-Fit Assessment and preview layouts for future campus modules.
+                  {modulesVisible
+                    ? 'KRMU Campus Platform brings together Kavya (the K.R. Mangalam University Admissions & New Student Helpdesk) alongside an early Career-Fit Assessment and preview layouts for future campus modules.'
+                    : 'KRMU Campus Platform brings together Kavya (the K.R. Mangalam University Admissions & New Student Helpdesk) alongside the Career-Fit Assessment for prospective and newly admitted students.'}
                 </p>
               </section>
 
@@ -245,22 +260,24 @@ export function TrustPagesModal({
                   </ul>
                 </div>
 
-                <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 dark:border-amber-800/50 dark:bg-amber-950/25">
-                  <p className="font-semibold text-amber-900 dark:text-amber-200">
-                    Phase 3 · Demo-Grade Verification &amp; Pilot Modules
-                  </p>
-                  <ul className="mt-1.5 list-disc pl-4 space-y-1">
-                    <li>
-                      <strong>Course Selection, Demo Fee &amp; Roll-Number Unlock (Demo-grade verification):</strong> Prototype enrollment &amp; client-side salted roll-number code flow stored in Firestore and emailed via your signed-in Gmail permission—strictly for demonstration, not live university payment or ERP provisioning.
-                    </li>
-                    <li>
-                      <strong>Student Dashboard (Demo):</strong> Sample UI preview only (not connected to live ERP attendance/timetables yet).
-                    </li>
-                    <li>
-                      <strong>Campus Community (Pilot):</strong> 18+ verified peer community pilot with text &amp; safe links, per-section privacy, reporting, blocking, and moderation controls.
-                    </li>
-                  </ul>
-                </div>
+                {modulesVisible && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 dark:border-amber-800/50 dark:bg-amber-950/25">
+                    <p className="font-semibold text-amber-900 dark:text-amber-200">
+                      Phase 3 · Demo-Grade Verification &amp; Pilot Modules
+                    </p>
+                    <ul className="mt-1.5 list-disc pl-4 space-y-1">
+                      <li>
+                        <strong>Course Selection, Demo Fee &amp; Roll or Admission Number Unlock (Demo-grade verification):</strong> Prototype enrollment &amp; client-side salted roll or admission number code flow stored in Firestore and emailed via your signed-in Gmail permission—strictly for demonstration, not live university payment or ERP provisioning.
+                      </li>
+                      <li>
+                        <strong>Student Dashboard (Demo):</strong> Sample UI preview only (not connected to live ERP attendance/timetables yet).
+                      </li>
+                      <li>
+                        <strong>Campus Community (Pilot):</strong> 18+ verified peer community pilot with text &amp; safe links, per-section privacy, reporting, blocking, and moderation controls.
+                      </li>
+                    </ul>
+                  </div>
+                )}
               </section>
             </div>
           )}
@@ -389,10 +406,18 @@ export function TrustPagesModal({
 
               <section className="space-y-1.5">
                 <h3 className="font-display text-sm font-semibold text-krmu-navy dark:text-white">
-                  3. Demo Modules
+                  {modulesVisible ? '3. Demo Modules' : '3. Prototype Scope'}
                 </h3>
                 <p>
-                  Modules labeled <strong>Demo</strong> or <strong>Closed Pilot</strong> display synthetic sample data solely to illustrate future campus features. Do not rely on sample figures shown inside demo screens.
+                  {modulesVisible ? (
+                    <>
+                      Modules labeled <strong>Demo</strong> or <strong>Closed Pilot</strong> display
+                      synthetic sample data solely to illustrate future campus features. Do not rely
+                      on sample figures shown inside demo screens.
+                    </>
+                  ) : (
+                    'Course selection and demo fee previews inside Admission Helpdesk are simulated for demonstration only with zero real payment. Do not treat demo confirmations as official university ERP records.'
+                  )}
                 </p>
               </section>
 
@@ -407,7 +432,7 @@ export function TrustPagesModal({
             </div>
           )}
 
-          {activeTab === 'community_guidelines' && (
+          {modulesVisible && activeTab === 'community_guidelines' && (
             <div className="space-y-4">
               <div className="space-y-1">
                 <h3 className="font-display text-sm font-semibold text-krmu-navy dark:text-white">

@@ -402,19 +402,51 @@
     },
     "AnalyticsEvent": {
       "title": "AnalyticsEvent",
-      "description": "Privacy-safe, non-PII platform usage telemetry event.",
+      "description": "Privacy-safe, non-PII platform usage telemetry event written only by signed-in verified users and read-only for staff/admin.",
       "type": "object",
       "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "eventType": {
           "type": "string",
           "enum": [
             "module_opened",
             "assessment_started",
             "assessment_completed",
+            "assessment_abandoned",
+            "assessment_section_reached",
             "escalation_created",
             "thumbs_up",
             "thumbs_down",
-            "answer_not_available"
+            "answer_not_available",
+            "chat_started",
+            "message_sent",
+            "mode_used",
+            "language_used",
+            "voice_callback_requested",
+            "voice_callback_result",
+            "eligibility_check_run",
+            "matchmaker_completed",
+            "resolver_situation_chosen",
+            "resolver_resolved",
+            "resolver_escalated",
+            "document_check_started",
+            "document_check_completed",
+            "checklist_tracker_created",
+            "programmes_recommended",
+            "report_downloaded",
+            "report_shared",
+            "student_login_attempt",
+            "student_login_failure",
+            "community_joined",
+            "community_post_created",
+            "community_report_submitted",
+            "community_moderation_action",
+            "delete_my_data_requested"
           ]
         },
         "module": {
@@ -429,12 +461,42 @@
           "type": "string",
           "enum": ["quick", "detailed"]
         },
+        "mode": {
+          "type": "string",
+          "enum": ["admission", "new_student"]
+        },
+        "language": {
+          "type": "string",
+          "enum": ["EN", "HI"]
+        },
+        "stage": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "outcome": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "upgradedFromQuick": {
+          "type": "boolean"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
         }
       },
-      "required": ["eventType", "createdAt"]
+      "required": ["eventType", "userId", "createdAt"]
     },
     "RosterLookup": {
       "title": "RosterLookup",
@@ -1129,11 +1191,11 @@
     },
     "/analytics_events/{eventId}": {
       "schema": { "$ref": "#/entities/AnalyticsEvent" },
-      "description": "Privacy-safe usage events (no personal data) readable only by staff or admin."
+      "description": "Privacy-safe usage events (no personal data), create-only for signed-in verified users with own uid and server timestamp; readable only by staff or admin."
     },
     "/stats_daily/{dateId}": {
       "schema": { "$ref": "#/entities/DailyStats" },
-      "description": "Aggregated privacy-safe daily counters keyed by yyyy-mm-dd with strict zero-PII schema rules; readable only by staff or admin."
+      "description": "Aggregated privacy-safe daily counters keyed by yyyy-mm-dd; readable and writable only by staff or admin."
     },
     "/enrollments/{userId}": {
       "schema": { "$ref": "#/entities/EnrollmentRecord" },

@@ -6,9 +6,9 @@ import {
   Compass,
   CreditCard,
   GraduationCap,
+  KeyRound,
   Laptop,
   LayoutDashboard,
-  Lock,
   Send,
   Sparkles,
   Sun,
@@ -33,6 +33,7 @@ interface HomeScreenProps {
   onOpenUniversitySetup?: () => void;
   onOpenFirstDayGuide?: () => void;
   onOpenStudentDashboard?: () => void;
+  onOpenStudentLogin?: () => void;
   disabled?: boolean;
 }
 
@@ -52,6 +53,7 @@ export function HomeScreen({
   onOpenUniversitySetup,
   onOpenFirstDayGuide,
   onOpenStudentDashboard,
+  onOpenStudentLogin,
   disabled = false,
 }: HomeScreenProps) {
   const [query, setQuery] = useState('');
@@ -200,13 +202,15 @@ export function HomeScreen({
             </button>
           </div>
 
-          {/* Primary Action Button (Open Student Dashboard or Choose your course to unlock) */}
-          {onOpenStudentDashboard && (
+          {/* Primary Action Button (Open Student Dashboard for verified users; Enter roll/admission number otherwise) */}
+          {(isPortalUnlocked ? Boolean(onOpenStudentDashboard) : Boolean(onOpenStudentLogin)) && (
             <div className="flex justify-center">
               <button
                 type="button"
                 disabled={disabled}
-                onClick={onOpenStudentDashboard}
+                onClick={() =>
+                  isPortalUnlocked ? onOpenStudentDashboard?.() : onOpenStudentLogin?.()
+                }
                 className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white shadow-2xs transition-colors hover:bg-teal-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 disabled:opacity-60 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
               >
                 {isPortalUnlocked ? (
@@ -216,8 +220,8 @@ export function HomeScreen({
                   </>
                 ) : (
                   <>
-                    <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Choose your course to unlock</span>
+                    <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Enter your roll or admission number</span>
                   </>
                 )}
                 <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />

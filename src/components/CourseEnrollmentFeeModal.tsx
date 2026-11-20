@@ -11,7 +11,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Users,
   X,
 } from 'lucide-react';
 import {
@@ -46,7 +45,7 @@ interface CourseEnrollmentFeeModalProps {
     error?: FirebaseAuthErrorInfo | null;
   }>;
   onEnrollmentCompleted?: (payload: EnrollmentCompletionPayload) => void;
-  onOpenUnlockForModule?: (target: 'student_dashboard' | 'campus_community') => void;
+  onOpenUnlockModal?: () => void;
 }
 
 type ModalStep = 'course' | 'payment' | 'sent';
@@ -58,7 +57,7 @@ export function CourseEnrollmentFeeModal({
   initialCourseNameOrId,
   onGoogleSignIn,
   onEnrollmentCompleted,
-  onOpenUnlockForModule,
+  onOpenUnlockModal,
 }: CourseEnrollmentFeeModalProps) {
   const [step, setStep] = useState<ModalStep>('course');
   const [selectedCourse, setSelectedCourse] = useState<ProgrammeCatalogItem>(
@@ -150,7 +149,7 @@ export function CourseEnrollmentFeeModal({
   const handleCompleteDemoFeeAndSendEmail = async (forceRefreshToken = false) => {
     if (!signedInUser || busy) return;
     if (!emailConsentChecked) {
-      setErrorMsg('Please confirm the demo fee step to email your roll number.');
+      setErrorMsg('Please confirm the demo fee step to email your roll or admission number.');
       return;
     }
 
@@ -198,7 +197,7 @@ export function CourseEnrollmentFeeModal({
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Unable to send your roll number via Gmail. Please retry.',
+          : 'Unable to send your roll or admission number via Gmail. Please retry.',
       );
     } finally {
       setBusy(false);
@@ -228,7 +227,7 @@ export function CourseEnrollmentFeeModal({
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300">
                 Demo-grade verification: choose your course and confirm the demo fee to receive a
-                roll number on your signed-in email.
+                roll or admission number on your signed-in email.
               </p>
             </div>
           </div>
@@ -255,7 +254,7 @@ export function CourseEnrollmentFeeModal({
                     Step 1 · Sign in with Google
                   </p>
                   <p className="leading-relaxed text-slate-600 dark:text-slate-300">
-                    Your numeric roll number is sent only to your verified Google email address.
+                    Your numeric roll or admission number is sent only to your verified Google email address.
                   </p>
                 </div>
               </div>
@@ -477,7 +476,7 @@ export function CourseEnrollmentFeeModal({
                 />
                 <span>
                   I understand this is a <strong>Demo fee. No real payment.</strong> Confirming
-                  will issue a roll number on the server and email it via Gmail to{' '}
+                  will issue a roll or admission number and email it via Gmail to{' '}
                   <strong className="text-krmu-navy dark:text-krmu-gold">
                     {signedInUser.email}
                   </strong>
@@ -504,7 +503,7 @@ export function CourseEnrollmentFeeModal({
                 >
                   <MailCheck className="h-4 w-4" />
                   <span>
-                    {busy ? 'Issuing & Emailing Roll Number...' : 'Confirm Demo Fee & Email Roll Number'}
+                    {busy ? 'Sending Roll or Admission Number...' : 'Confirm Demo Fee & Email Code'}
                   </span>
                 </button>
               </div>
@@ -519,44 +518,31 @@ export function CourseEnrollmentFeeModal({
                   <MailCheck className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <div className="space-y-1">
                     <h3 className="font-display text-base font-bold">
-                      Your roll number has been emailed to {sentMaskedEmail}
+                      Your roll or admission number has been sent to {sentMaskedEmail}
                     </h3>
                     <p className="leading-relaxed">
-                      Programme: <strong>{selectedCourse.name}</strong>. Didn&apos;t get it?
-                      Check spam, or use Resend.
+                      Programme: <strong>{selectedCourse.name}</strong>. Enter it to unlock student services. Didn&apos;t get it?
+                      Check spam, or use Resend code.
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {onOpenUnlockForModule && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenUnlockForModule('student_dashboard');
-                      }}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-krmu-navy px-4 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
-                    >
-                      <Lock className="h-4 w-4" />
-                      <span>Open Student Dashboard</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenUnlockForModule('campus_community');
-                      }}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-krmu-navy/30 bg-krmu-gold-soft/75 px-4 py-2 text-xs font-semibold text-krmu-navy hover:border-krmu-navy dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200"
-                    >
-                      <Users className="h-4 w-4" />
-                      <span>Open Campus Community</span>
-                    </button>
-                  </>
-                )}
-              </div>
+              {onOpenUnlockModal && (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenUnlockModal();
+                    }}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-krmu-navy px-4 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
+                  >
+                    <Lock className="h-4 w-4" />
+                    <span>I have my roll or admission number</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

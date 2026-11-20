@@ -401,6 +401,19 @@ export const DEMO_COMMUNITY_FOLLOWS: Array<Omit<CommunityFollowDoc, 'createdAt'>
   },
 ];
 
+function hoursAgoIso(hours: number): string {
+  return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+}
+
+function daysAgoIso(days: number): string {
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+export function formatCommunityPostTitle(title: string, isDemo?: boolean): string {
+  if (!isDemo) return title;
+  return title.replace(/^Demo(?:\s+(?:Achievement|Group\s+Note|Post))?\s*:\s*/i, '').trim() || title;
+}
+
 // Initial counters and facultyVerified are 0/false so demo seed creation passes
 // strict create-time security rules on /posts/{postId}.
 export const DEMO_COMMUNITY_POSTS: Array<
@@ -416,8 +429,8 @@ export const DEMO_COMMUNITY_POSTS: Array<
     visibilityScope: 'campus',
     groupId: '',
     groupName: '',
-    title: 'Demo: Placement Prep Checklist for 3rd Year Students',
-    body: 'Demo post: Focus on core CS fundamentals (OS, DBMS, CN) alongside two solid projects you can explain end-to-end. Check the official KRMU Career Development & Placements portal for campus drive policies.',
+    title: 'Placement Prep Checklist for 3rd Year Students',
+    body: 'Focus on core CS fundamentals (OS, DBMS, CN) alongside two solid projects you can explain end-to-end. Check the official KRMU Career Development & Placements portal for campus drive policies.',
     linkUrl: 'https://www.krmangalam.edu.in/placements/',
     teammateKind: '',
     rolesNeeded: '',
@@ -432,7 +445,7 @@ export const DEMO_COMMUNITY_POSTS: Array<
     sharesCount: 0,
     removed: false,
     isDemo: true,
-    createdAtIso: '2025-08-05T10:00:00.000Z',
+    createdAtIso: daysAgoIso(4),
   },
   {
     id: 'demo_post_2',
@@ -444,8 +457,8 @@ export const DEMO_COMMUNITY_POSTS: Array<
     visibilityScope: 'campus',
     groupId: '',
     groupName: '',
-    title: 'Demo: Looking for 2 Teammates for Campus Accessibility Hackathon',
-    body: 'Demo post: Building a text-first campus navigation & study schedule helper for the upcoming student hackathon. Looking for one UI designer and one backend developer.',
+    title: 'Looking for 2 Teammates for Campus Accessibility Hackathon',
+    body: 'Building a text-first campus navigation & study schedule helper for the upcoming student hackathon. Looking for one UI designer and one backend developer.',
     linkUrl: '',
     teammateKind: 'hackathon',
     rolesNeeded: 'UI/UX Designer, TypeScript/Backend Developer',
@@ -460,7 +473,7 @@ export const DEMO_COMMUNITY_POSTS: Array<
     sharesCount: 0,
     removed: false,
     isDemo: true,
-    createdAtIso: '2025-08-06T12:20:00.000Z',
+    createdAtIso: daysAgoIso(2),
   },
   {
     id: 'demo_post_3',
@@ -472,8 +485,8 @@ export const DEMO_COMMUNITY_POSTS: Array<
     visibilityScope: 'campus',
     groupId: '',
     groupName: '',
-    title: 'Demo Achievement: Open-Source Lab Notes Formatter Project',
-    body: 'Demo achievement post: Built a clean Markdown-to-PDF lab report formatter for SOET practical submissions. Faculty and staff accounts can verify authentic student achievements right on this card.',
+    title: 'Open-Source Lab Notes Formatter Project',
+    body: 'Built a clean Markdown-to-PDF lab report formatter for SOET practical submissions. Faculty and staff accounts can verify authentic student achievements directly from the post menu.',
     linkUrl: 'https://www.krmangalam.edu.in/schools/school-of-engineering-and-technology/',
     teammateKind: '',
     rolesNeeded: '',
@@ -488,7 +501,7 @@ export const DEMO_COMMUNITY_POSTS: Array<
     sharesCount: 0,
     removed: false,
     isDemo: true,
-    createdAtIso: '2025-08-07T09:15:00.000Z',
+    createdAtIso: daysAgoIso(1),
   },
   {
     id: 'demo_post_4',
@@ -500,8 +513,8 @@ export const DEMO_COMMUNITY_POSTS: Array<
     visibilityScope: 'group',
     groupId: 'demo_group_robotics',
     groupName: 'Demo Robotics & Makers Club',
-    title: 'Demo Group Note: Embedded Workshop Reading & Safety Guide',
-    body: 'Demo group post visible inside the Robotics & Makers Club. Please read the lab rules before signing up for microcontroller bench slots.',
+    title: 'Embedded Workshop Reading & Safety Guide',
+    body: 'Group reading shared inside the Robotics & Makers Club. Please review the lab rules before signing up for microcontroller bench slots.',
     linkUrl: 'https://www.krmangalam.edu.in/campus-life/',
     teammateKind: '',
     rolesNeeded: '',
@@ -516,7 +529,7 @@ export const DEMO_COMMUNITY_POSTS: Array<
     sharesCount: 0,
     removed: false,
     isDemo: true,
-    createdAtIso: '2025-08-08T15:00:00.000Z',
+    createdAtIso: hoursAgoIso(5),
   },
 ];
 
@@ -527,11 +540,11 @@ export const DEMO_COMMUNITY_COMMENTS: Array<Omit<CommunityCommentDoc, 'createdAt
     authorUid: 'demo_faculty_sharma',
     authorName: 'Demo Faculty Dr. R. Sharma',
     authorAccountType: 'faculty',
-    body: 'Demo comment: Good summary. Students should also check the official LMS announcements for scheduled mock interview slots.',
+    body: 'Good summary. Students should also check the official LMS announcements for scheduled mock interview slots.',
     linkUrl: 'https://lms.krmangalam.edu.in',
     removed: false,
     isDemo: true,
-    createdAtIso: '2025-08-05T13:10:00.000Z',
+    createdAtIso: daysAgoIso(3),
   },
   {
     id: 'demo_comment_2',
@@ -539,10 +552,10 @@ export const DEMO_COMMUNITY_COMMENTS: Array<Omit<CommunityCommentDoc, 'createdAt
     authorUid: 'demo_senior_meera',
     authorName: 'Demo Senior Meera',
     authorAccountType: 'senior',
-    body: 'Demo comment: Happy to review your problem statement architecture in the CSE Study Circle this weekend.',
+    body: 'Happy to review your problem statement architecture in the CSE Study Circle this weekend.',
     linkUrl: '',
     removed: false,
     isDemo: true,
-    createdAtIso: '2025-08-06T16:40:00.000Z',
+    createdAtIso: daysAgoIso(1),
   },
 ];

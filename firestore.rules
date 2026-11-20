@@ -459,21 +459,65 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidOptionalNonPiiString(data, key, maxLen) {
+      return !(key in data)
+        || (data[key] is string && data[key].size() <= maxLen && !data[key].matches('.*@.*'));
+    }
+
     function isValidAnalyticsEvent(data) {
-      return data.keys().hasAll(['eventType', 'createdAt'])
-        && data.keys().hasOnly(['eventType', 'module', 'label', 'assessmentType', 'createdAt'])
+      return data.keys().hasAll(['eventType', 'userId', 'createdAt'])
+        && data.keys().hasOnly([
+          'eventType', 'userId', 'module', 'label', 'assessmentType',
+          'mode', 'language', 'stage', 'outcome', 'action',
+          'upgradedFromQuick', 'durationSeconds', 'dateKey', 'createdAt'
+        ])
+        && isValidId(data.userId)
         && data.eventType in [
           'module_opened',
           'assessment_started',
           'assessment_completed',
+          'assessment_abandoned',
+          'assessment_section_reached',
           'escalation_created',
           'thumbs_up',
           'thumbs_down',
-          'answer_not_available'
+          'answer_not_available',
+          'chat_started',
+          'message_sent',
+          'mode_used',
+          'language_used',
+          'voice_callback_requested',
+          'voice_callback_result',
+          'eligibility_check_run',
+          'matchmaker_completed',
+          'resolver_situation_chosen',
+          'resolver_resolved',
+          'resolver_escalated',
+          'document_check_started',
+          'document_check_completed',
+          'checklist_tracker_created',
+          'programmes_recommended',
+          'report_downloaded',
+          'report_shared',
+          'student_login_attempt',
+          'student_login_failure',
+          'community_joined',
+          'community_post_created',
+          'community_report_submitted',
+          'community_moderation_action',
+          'delete_my_data_requested'
         ]
-        && isValidOptionalString(data, 'module', 64)
-        && isValidOptionalString(data, 'label', 80)
+        && isValidOptionalNonPiiString(data, 'module', 64)
+        && isValidOptionalNonPiiString(data, 'label', 80)
         && (!('assessmentType' in data) || data.assessmentType in ['quick', 'detailed'])
+        && (!('mode' in data) || data.mode in ['admission', 'new_student'])
+        && (!('language' in data) || data.language in ['EN', 'HI'])
+        && isValidOptionalNonPiiString(data, 'stage', 48)
+        && isValidOptionalNonPiiString(data, 'outcome', 48)
+        && isValidOptionalNonPiiString(data, 'action', 48)
+        && (!('upgradedFromQuick' in data) || data.upgradedFromQuick is bool)
+        && (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 7200))
+        && (!('dateKey' in data) || isValidDateId(data.dateKey))
         && data.createdAt is timestamp;
     }
 
@@ -1276,25 +1320,29 @@ service cloud.firestore {
         && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
     }
 
-    // Privacy-safe non-PII analytics events
+    // Privacy-safe non-PII analytics events (signed-in create only; read-only for staff/admin; immutable)
     match /analytics_events/{eventId} {
       allow get: if isValidId(eventId) && isStaffOrAdmin();
       allow list: if isStaffOrAdmin();
       allow create: if isValidId(eventId)
+        && isVerifiedUser()
         && isValidAnalyticsEvent(incoming())
+        && incoming().userId == request.auth.uid
         && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(eventId) && isAdmin();
+      allow delete: if false;
     }
 
-    // Privacy-safe non-PII daily counters (Starter Tier client increments with strict zero-PII schema; readable only by staff/admin)
+    // Privacy-safe non-PII daily counters (Staff/Admin read & aggregate only; zero direct non-staff writes)
     match /stats_daily/{dateId} {
       allow get: if isValidDateId(dateId) && isStaffOrAdmin();
       allow list: if isStaffOrAdmin();
       allow create: if isValidDateId(dateId)
+        && isStaffOrAdmin()
         && isValidDailyStatsDoc(incoming(), dateId)
         && incoming().updatedAt == request.time;
       allow update: if isValidDateId(dateId)
+        && isStaffOrAdmin()
         && isValidDailyStatsDoc(incoming(), dateId)
         && incoming().date == existing().date
         && incoming().updatedAt == request.time
@@ -1432,10 +1480,15 @@ service cloud.firestore {
             && incoming().isDemo == false
             && (existing().linkedUid == null || existing().linkedUid == request.auth.uid)
             && (
-              incoming().linkedUid == null
+              (
+                incoming().linkedUid == null
+                && existing().linkedUid == request.auth.uid
+              )
               || (
                 incoming().linkedUid == request.auth.uid
                 && getAfter(/databases/$(database)/documents/enrollments/$(request.auth.uid)).data.verified == true
+                && existsAfter(/databases/$(database)/documents/student_links/$(request.auth.uid))
+                && getAfter(/databases/$(database)/documents/student_links/$(request.auth.uid)).data.rollNumber == rollNumber
               )
             )
           )
@@ -1521,14 +1574,14 @@ service cloud.firestore {
       allow delete: if isValidId(rollNumber) && isAdmin();
     }
 
-    // Student Dashboard Services (Certificate requests & Grievances)
+    // Student Dashboard Services (Certificate requests & Grievances — verified students & staff/admin only)
     match /student_service_tickets/{ticketId} {
       allow get: if isValidId(ticketId)
-        && (isStaffOrAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+        && (isStaffOrAdmin() || (isVerifiedStudent() && existing().userId == request.auth.uid));
       allow list: if isStaffOrAdmin()
-        || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+        || (isVerifiedStudent() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(ticketId)
-        && isVerifiedUser()
+        && isVerifiedStudent()
         && isValidStudentServiceTicket(incoming(), ticketId)
         && incoming().userId == request.auth.uid
         && incoming().status == 'Submitted'
@@ -1548,7 +1601,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
         && (existing().status != 'Resolved' || isAdmin());
       allow delete: if isValidId(ticketId)
-        && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+        && (isAdmin() || (isVerifiedStudent() && existing().userId == request.auth.uid));
     }
 
     // -------------------------------------------------------------------------

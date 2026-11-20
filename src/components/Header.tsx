@@ -55,6 +55,8 @@ interface HeaderProps {
   unreadNotifCount?: number;
   unreadNotifBadge?: string | null;
   onOpenCommunitySubView?: (subView: Exclude<CommunitySubView, null>) => void;
+  modulesVisible?: boolean;
+  onOpenStudentLogin?: () => void;
 }
 
 export function Header({
@@ -82,6 +84,8 @@ export function Header({
   unreadNotifCount = 0,
   unreadNotifBadge = null,
   onOpenCommunitySubView,
+  modulesVisible = false,
+  onOpenStudentLogin,
 }: HeaderProps) {
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -280,7 +284,7 @@ export function Header({
                 <span className="hidden sm:inline max-w-[110px] truncate">
                   {signedInUser.displayName}
                 </span>
-                {platformView === 'campus_community' && unreadNotifCount > 0 && unreadNotifBadge && (
+                {modulesVisible && platformView === 'campus_community' && unreadNotifCount > 0 && unreadNotifBadge && (
                   <span
                     aria-label={`${unreadNotifBadge} unread notifications`}
                     className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums"
@@ -318,7 +322,7 @@ export function Header({
                     </p>
                   </div>
 
-                  {platformView === 'campus_community' && onOpenCommunitySubView && (
+                  {modulesVisible && platformView === 'campus_community' && onOpenCommunitySubView && (
                     <>
                       <button
                         type="button"
@@ -357,6 +361,20 @@ export function Header({
                         )}
                       </button>
                     </>
+                  )}
+
+                  {onOpenStudentLogin && !modulesVisible && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        onOpenStudentLogin();
+                      }}
+                      className="mt-1 flex w-full min-h-[38px] items-center rounded-lg px-3 py-1.5 text-left text-[11px] font-medium text-slate-600 underline underline-offset-2 hover:bg-slate-100 hover:text-krmu-navy dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-krmu-gold"
+                    >
+                      <span>I have my roll or admission number</span>
+                    </button>
                   )}
 
                   {isStaffOrAdmin && (

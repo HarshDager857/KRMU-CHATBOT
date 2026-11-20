@@ -1518,7 +1518,7 @@ export async function linkGoogleAccountToRollNumber(params: {
           const existingRoster = rosterSnap.data() as RosterEntryDoc;
           if (existingRoster.linkedUid && existingRoster.linkedUid !== params.uid) {
             throw new Error(
-              'This roll number is already linked to a different Google account. Please contact the KRMU helpdesk.',
+              'This roll or admission number is already linked to a different Google account. Please contact the KRMU helpdesk.',
             );
           }
           if (!existingRoster.linkedUid) {
@@ -2107,7 +2107,7 @@ async function sendRollNumberEmailDirectViaGmailApi(params: {
       401,
       {
         code: 'GMAIL_PERMISSION_REQUIRED',
-        error: 'Gmail sending permission is required so we can email your roll number to your Google inbox.',
+        error: 'Gmail sending permission is required so we can email your roll or admission number to your Google inbox.',
       },
       'Gmail sending permission is required.',
     );
@@ -2192,7 +2192,7 @@ async function sendRollNumberEmailDirectViaGmailApi(params: {
         401,
         {
           code: 'GMAIL_PERMISSION_REQUIRED',
-          error: 'Please grant Gmail sending permission when prompted by Google so we can email your roll number.',
+          error: 'Please grant Gmail sending permission when prompted by Google so we can email your roll or admission number.',
         },
         'Gmail sending permission is required.',
       );
@@ -2203,7 +2203,7 @@ async function sendRollNumberEmailDirectViaGmailApi(params: {
         code: 'EMAIL_DELIVERY_FAILED',
         error: `Gmail API returned HTTP ${response.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`,
       },
-      'Unable to send roll number email via Gmail.',
+      'Unable to send roll or admission number email via Gmail.',
     );
   }
 }
@@ -2505,7 +2505,7 @@ export async function resendPortalCode(
       400,
       {
         code: 'NO_ENROLLMENT',
-        error: 'Please choose your course first so we can generate and email your roll number.',
+        error: 'Please choose your course first so we can generate and email your roll or admission number.',
       },
       'Please choose your course first.',
     );
@@ -2626,9 +2626,9 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
       400,
       {
         code: 'INVALID_CODE_FORMAT',
-        error: 'Please enter the numeric roll number emailed to you (digits only).',
+        error: 'Please enter the numeric roll or admission number emailed to you (digits only).',
       },
-      'Invalid numeric roll number format.',
+      'Invalid numeric roll or admission number format.',
     );
   }
 
@@ -2640,9 +2640,9 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
       400,
       {
         code: 'NO_ENROLLMENT',
-        error: 'No roll number has been issued yet. Choose your course first.',
+        error: 'No roll or admission number has been issued yet. Choose your course first.',
       },
-      'No roll number has been issued yet.',
+      'No roll or admission number has been issued yet.',
     );
   }
 
@@ -2675,7 +2675,7 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
       400,
       {
         code: 'CODE_EXPIRED',
-        error: 'This code has expired. Tap Resend code to receive a fresh roll number.',
+        error: 'This code has expired. Tap Resend code to receive a fresh roll or admission number.',
       },
       'Code expired.',
     );
@@ -2720,10 +2720,10 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
       400,
       {
         code: 'INVALID_CODE',
-        error: `That roll number does not match the one we emailed you. ${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining.`,
+        error: `That roll or admission number does not match the one we emailed you. ${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining.`,
         attemptsRemaining,
       },
-      'Roll number mismatch.',
+      'Roll or admission number mismatch.',
     );
   }
 
@@ -2885,9 +2885,9 @@ export async function changePortalCourse(params: {
       403,
       {
         code: 'PORTAL_NOT_UNLOCKED',
-        error: 'Please unlock your student portal first before changing your course.',
+        error: 'Please unlock student services first before changing your course.',
       },
-      'Portal is locked.',
+      'Student services are locked.',
     );
   }
 
@@ -2927,7 +2927,7 @@ export async function changePortalCourse(params: {
       404,
       {
         code: 'RECORD_NOT_FOUND',
-        error: 'Student record not found for your roll number.',
+        error: 'Student record not found for your roll or admission number.',
       },
       'Student record not found.',
     );

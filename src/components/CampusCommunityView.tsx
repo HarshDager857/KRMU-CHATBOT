@@ -11,7 +11,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ExternalLink,
-  Flag,
   GraduationCap,
   Heart,
   Home,
@@ -21,7 +20,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Send,
   Share2,
   Shield,
   ShieldAlert,
@@ -30,13 +28,14 @@ import {
   UserCircle2,
   UserPlus,
   Users,
-  VolumeX,
+  X,
 } from 'lucide-react';
 import {
   COMMUNITY_GUIDELINES_SECTIONS,
   DEFAULT_NOTIFICATION_SETTINGS,
   DEFAULT_SECTION_VISIBILITY,
   OFFICIAL_COMMUNITY_TOPICS,
+  formatCommunityPostTitle,
 } from '../data/communityPilot';
 import type { UserAccountRecord } from '../types/platform';
 import type { StudentLinkDoc, StudentRecordDoc } from '../types/student';
@@ -95,11 +94,25 @@ import {
 import { isBootstrappedAdminEmail } from '../utils/platformFirebase';
 import { UI_TRANSLATIONS, type UiCopy } from '../i18n/translations';
 import {
+  CommunityGuidelinesModal,
   CommunityReportModal,
   CommunityShareModal,
+  ConfirmBlockModal,
   CreateGroupModal,
+  GroupDetailModal,
+  PostComposerModal,
   ProfileDetailModal,
 } from './CampusCommunityModals';
+import {
+  CardActionMenu,
+  DirectoryGridSkeleton,
+  ExpandablePostBody,
+  FEED_TOPIC_ORDER,
+  FeedSkeletonList,
+  formatRelativeTime,
+  resolveCommunityItemDateIso,
+  type CardActionMenuItem,
+} from './CampusCommunityHelpers';
 
 type CommunityPrimaryTab = 'feed' | 'people' | 'groups' | 'moderation';
 
@@ -219,6 +232,22 @@ export function CampusCommunityView({
   const [feedScope, setFeedScope] = useState<FeedScope>('all');
   const [selectedTopic, setSelectedTopic] = useState<CommunityTopicId | 'all'>('all');
   const [showMutedNotice, setShowMutedNotice] = useState(false);
+  const [feedVisibleCount, setFeedVisibleCount] = useState(10);
+  const [demoBannerDismissed, setDemoBannerDismissed] = useState<boolean>(() => {
+    try {
+      return (
+        window.localStorage.getItem('krmu_community_demo_banner_dismissed_v1') === '1'
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [pilotRulesOpen, setPilotRulesOpen] = useState(false);
+  const [guidelinesOpen, setGuidelinesOpen] = useState(false);
+  const [topicMenuOpen, setTopicMenuOpen] = useState(false);
+  const pilotChipRef = useRef<HTMLButtonElement | null>(null);
+  const pilotPopoverRef = useRef<HTMLDivElement | null>(null);
+  const topicMenuWrapRef = useRef<HTMLDivElement | null>(null);
 
   // Onboarding (Guidelines + 18+ gate) state
   const [onboardingName, setOnboardingName] = useState('');
@@ -300,13 +329,18 @@ export function CampusCommunityView({
   );
   const [newAchTitle, setNewAchTitle] = useState('');
   const [newAchIssuer, setNewAchIssuer] = useState('');
-  const [newAchYear, setNewAchYear] = useState('2025');
+  const [newAchYear, setNewAchYear] = useState(String(new Date().getFullYear()));
   const [newAchLink, setNewAchLink] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
 
   // Modals
   const [viewingProfile, setViewingProfile] = useState<CommunityProfileDoc | null>(null);
   const [sharingPost, setSharingPost] = useState<CommunityPostDoc | null>(null);
+  const [blockConfirmTarget, setBlockConfirmTarget] = useState<{
+    uid: string;
+    name: string;
+  } | null>(null);
+  const [blockingBusy, setBlockingBusy] = useState(false);
   const [reportingTarget, setReportingTarget] = useState<{
     type: CommunityReportTargetType;
     id: string;
@@ -531,6 +565,64 @@ export function CampusCommunityView({
     };
   }, [closeProfileMenu, profileMenuOpen]);
 
+  // Reset pagination count when feed filters change
+  useEffect(() => {
+    setFeedVisibleCount(10);
+  }, [feedScope, selectedTopic]);
+
+  // Pilot rules popover outside-click & Escape
+  useEffect(() => {
+    if (!pilotRulesOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        pilotPopoverRef.current &&
+        !pilotPopoverRef.current.contains(target) &&
+        pilotChipRef.current &&
+        !pilotChipRef.current.contains(target)
+      ) {
+        setPilotRulesOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPilotRulesOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [pilotRulesOpen]);
+
+  // Topic dropdown outside-click & Escape
+  useEffect(() => {
+    if (!topicMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (topicMenuWrapRef.current && !topicMenuWrapRef.current.contains(e.target as Node)) {
+        setTopicMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTopicMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [topicMenuOpen]);
+
+  const dismissDemoBanner = () => {
+    setDemoBannerDismissed(true);
+    try {
+      window.localStorage.setItem('krmu_community_demo_banner_dismissed_v1', '1');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const mutedSet = useMemo(
     () => new Set(myProfile?.mutedUserIds ?? []),
     [myProfile],
@@ -604,8 +696,14 @@ export function CampusCommunityView({
   }, [snapshot]);
 
   const topicsList = useMemo(() => {
-    if (snapshot && snapshot.topics.length > 0) return snapshot.topics;
-    return OFFICIAL_COMMUNITY_TOPICS;
+    const raw =
+      snapshot && snapshot.topics.length > 0 ? snapshot.topics : OFFICIAL_COMMUNITY_TOPICS;
+    const orderIdx = new Map<string, number>(
+      FEED_TOPIC_ORDER.map((id, idx) => [id, idx]),
+    );
+    return [...raw].sort(
+      (a, b) => (orderIdx.get(a.id) ?? 99) - (orderIdx.get(b.id) ?? 99),
+    );
   }, [snapshot]);
 
   const topicLabelMap = useMemo(() => {
@@ -933,15 +1031,24 @@ export function CampusCommunityView({
     }
   };
 
-  const handleBlockUser = async (targetUid: string, targetName: string) => {
+  const requestBlockUser = (targetUid: string, targetName: string) => {
     if (!signedInUser || targetUid === signedInUser.uid) return;
+    setBlockConfirmTarget({ uid: targetUid, name: targetName });
+  };
+
+  const handleConfirmBlockUser = async () => {
+    if (!signedInUser || !blockConfirmTarget) return;
+    const { uid: targetUid, name: targetName } = blockConfirmTarget;
+    if (targetUid === signedInUser.uid) return;
     setStatusError(null);
+    setBlockingBusy(true);
     try {
       await blockCommunityUser({
         blockerUid: signedInUser.uid,
         targetUid,
         targetName,
       });
+      setBlockConfirmTarget(null);
       setViewingProfile(null);
       setStatusSuccess(
         `Blocked ${targetName}. You can no longer see or interact with each other.`,
@@ -949,6 +1056,8 @@ export function CampusCommunityView({
       await refreshCommunity();
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : 'Could not block user.');
+    } finally {
+      setBlockingBusy(false);
     }
   };
 
@@ -1355,20 +1464,9 @@ export function CampusCommunityView({
   }
 
   // -------------------------------------------------------------------------
-  // Gate 2: Loading initial snapshot
+  // Initial load falls through to workspace shell with clean skeleton loaders
   // -------------------------------------------------------------------------
-  if (loading && !snapshot) {
-    return (
-      <div className="flex min-h-full items-center justify-center bg-slate-50 p-8 dark:bg-slate-950">
-        <div className="rounded-2xl border border-slate-200 bg-white px-6 py-5 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <RefreshCw className="mx-auto h-6 w-6 animate-spin text-krmu-navy dark:text-krmu-gold" />
-          <p className="mt-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-            Loading {cCopy.title}...
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const isInitialLoading = loading && !snapshot;
 
   // -------------------------------------------------------------------------
   // Gate 3: Sign-up Requires Accepting 18+ Verification & Community Guidelines
@@ -1593,244 +1691,357 @@ export function CampusCommunityView({
   // -------------------------------------------------------------------------
   // Main Verified Campus Community Workspace
   // -------------------------------------------------------------------------
+  const displayedPosts = visiblePosts.slice(0, feedVisibleCount);
+  const hasMorePosts = visiblePosts.length > feedVisibleCount;
+  const activeTopicLabel =
+    selectedTopic === 'all'
+      ? 'All topics'
+      : topicLabelMap.get(selectedTopic) ?? 'Topic';
+
+  const getPostTypeTag = (
+    post: CommunityPostDoc,
+  ): { label: string; className: string } | null => {
+    if (post.postType === 'achievement') {
+      return {
+        label: 'Achievement',
+        className:
+          'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200',
+      };
+    }
+    if (post.postType === 'find_teammates') {
+      return {
+        label: 'Find teammates',
+        className:
+          'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-700/70 dark:bg-sky-950/60 dark:text-sky-200',
+      };
+    }
+    if (post.visibilityScope === 'group') {
+      return {
+        label: 'Group note',
+        className:
+          'border-indigo-300 bg-indigo-50 text-indigo-900 dark:border-indigo-700/70 dark:bg-indigo-950/60 dark:text-indigo-200',
+      };
+    }
+    if (post.postType === 'link') {
+      return {
+        label: 'Link',
+        className:
+          'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200',
+      };
+    }
+    return null;
+  };
+
   return (
-    <div className="min-h-full bg-slate-50 px-3 py-5 sm:px-6 sm:py-6 dark:bg-slate-950">
-      <div className="mx-auto max-w-6xl space-y-5">
-        {/* Top Bar & Pilot Label */}
-        <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1.5 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onBackToHub}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-krmu-navy/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+    <div className="min-h-full bg-slate-50 dark:bg-slate-950">
+      {/* Compact Single-Row Header */}
+      <header className="relative z-30 border-b border-slate-200 bg-white px-2 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
+        <div className="mx-auto flex h-12 sm:h-14 max-w-6xl items-center justify-between gap-1 sm:gap-2">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={onBackToHub}
+              aria-label={cCopy.backToHub}
+              title={cCopy.backToHub}
+              className="inline-flex h-7 w-7 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:border-krmu-navy/40 hover:text-krmu-navy dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+            </button>
+            <h2 className="font-display min-w-0 truncate text-[11.5px] sm:text-lg font-bold tracking-tight text-krmu-navy dark:text-white">
+              {cCopy.title}
+            </h2>
+            <div className="relative shrink-0">
+              <button
+                ref={pilotChipRef}
+                type="button"
+                aria-expanded={pilotRulesOpen}
+                aria-haspopup="dialog"
+                onClick={() => setPilotRulesOpen((o) => !o)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[11px] font-semibold text-amber-900 whitespace-nowrap hover:bg-amber-100 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60"
+              >
+                <Lock className="hidden sm:inline h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                <span>{cCopy.pilotBadge}</span>
+              </button>
+
+              {pilotRulesOpen && (
+                <div
+                  ref={pilotPopoverRef}
+                  role="dialog"
+                  aria-label="Pilot rules"
+                  className="fixed left-3 right-3 top-14 z-40 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-2 sm:w-72 dark:border-slate-700 dark:bg-slate-900"
                 >
-                  <ArrowLeft className="h-3 w-3" aria-hidden="true" />
-                  <span>{cCopy.hubShort}</span>
-                </button>
-                <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
-                  <Lock className="h-3 w-3" aria-hidden="true" />
-                  {cCopy.pilotBadge}
-                </span>
-                <span className="text-[11px] text-slate-600 dark:text-slate-300">
-                  {cCopy.rulesSummary}
-                </span>
-              </div>
-              <h2 className="font-display text-xl sm:text-2xl font-bold text-krmu-navy dark:text-white">
-                {cCopy.title}
-              </h2>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {myProfile && (
-                <div className="relative">
-                  <button
-                    ref={profileButtonRef}
-                    type="button"
-                    aria-haspopup="menu"
-                    aria-expanded={profileMenuOpen}
-                    onClick={() => setProfileMenuOpen((open) => !open)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'ArrowDown' && !profileMenuOpen) {
-                        e.preventDefault();
-                        setProfileMenuOpen(true);
-                      }
-                    }}
-                    className={`inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      activeSubScreen !== null || profileMenuOpen
-                        ? 'border-krmu-navy bg-krmu-navy text-white dark:border-krmu-gold dark:bg-krmu-gold dark:text-slate-950'
-                        : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-krmu-navy/40 dark:border-slate-800 dark:bg-slate-950 dark:text-white'
-                    }`}
-                  >
-                    <span className="max-w-[160px] truncate">{myProfile.realName}</span>
-                    {unreadNotifCount > 0 && unreadNotifBadge && (
-                      <span
-                        aria-label={`${unreadNotifBadge} unread notifications`}
-                        className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums"
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">
+                      Pilot rules
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setPilotRulesOpen(false)}
+                      aria-label="Close pilot rules"
+                      className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                  <ul className="mt-2 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                    <li>· 18+ verified students</li>
+                    <li>· Text and links only</li>
+                    <li>· No direct messages</li>
+                    <li>· No relationship status</li>
+                    <li>
+                      · Moderated under{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPilotRulesOpen(false);
+                          setGuidelinesOpen(true);
+                        }}
+                        className="font-semibold text-krmu-navy underline hover:text-krmu-navy-light dark:text-krmu-gold"
                       >
-                        {unreadNotifBadge}
-                      </span>
-                    )}
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 shrink-0 transition-transform ${
-                        profileMenuOpen ? 'rotate-180' : ''
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </button>
-
-                  {profileMenuOpen && (
-                    <>
-                      {/* Mobile bottom-sheet backdrop */}
-                      <div
-                        className="fixed inset-0 z-40 bg-slate-950/40 sm:hidden"
-                        aria-hidden="true"
-                        onClick={() => closeProfileMenu(false)}
-                      />
-                      <div
-                        ref={profileMenuRef}
-                        role="menu"
-                        aria-label="Community account menu"
-                        className="fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-slate-200 bg-white p-2 pb-4 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:mt-2 sm:w-64 sm:origin-top-right sm:rounded-xl sm:border sm:p-1.5 sm:shadow-lg dark:border-slate-700 dark:bg-slate-900"
-                      >
-                        <div className="border-b border-slate-100 px-3 py-2 text-xs dark:border-slate-800">
-                          <p className="truncate font-semibold text-slate-900 dark:text-white">
-                            {myProfile.realName}
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            <span className="tabular-nums">{myProfile.followersCount}</span>{' '}
-                            {cCopy.followersLabel}
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setActiveSubScreen('profile');
-                            closeProfileMenu(false);
-                          }}
-                          className={`mt-1 flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
-                            activeSubScreen === 'profile'
-                              ? 'bg-krmu-gold-soft/70 font-semibold text-krmu-navy dark:bg-amber-500/20 dark:text-amber-200'
-                              : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <UserCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>{cCopy.tabs.profile}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setActiveSubScreen('notifications');
-                            closeProfileMenu(false);
-                          }}
-                          className={`mt-0.5 flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
-                            unreadNotifCount > 0
-                              ? 'bg-amber-50 font-bold text-krmu-navy hover:bg-amber-100/80 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25'
-                              : activeSubScreen === 'notifications'
-                                ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-800 dark:text-white'
-                                : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <Bell
-                              className={`h-4 w-4 shrink-0 ${
-                                unreadNotifCount > 0
-                                  ? 'text-krmu-navy dark:text-krmu-gold'
-                                  : 'text-slate-500 dark:text-slate-400'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <span>{cCopy.tabs.notifications}</span>
-                          </span>
-                          {unreadNotifCount > 0 && unreadNotifBadge && (
-                            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
-                              {unreadNotifBadge}
-                            </span>
-                          )}
-                        </button>
-
-                        <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
-
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            closeProfileMenu(false);
-                            onBackToHub();
-                          }}
-                          className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                        >
-                          <Home className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-                          <span>{cCopy.backToHubMenu}</span>
-                        </button>
-                      </div>
-                    </>
-                  )}
+                        Community Guidelines
+                      </button>
+                    </li>
+                  </ul>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={() => void refreshCommunity()}
-                disabled={loading}
-                className="inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                <span>{cCopy.refresh}</span>
-              </button>
             </div>
           </div>
 
-          {/* Demo Notice */}
-          {hasDemoItems && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/75 px-3.5 py-2 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/35 dark:text-amber-200">
-              <span>
-                <strong>{cCopy.demoContentLabel}</strong> {cCopy.demoContentDesc}
-              </span>
-            </div>
-          )}
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            <button
+              type="button"
+              onClick={() => void refreshCommunity()}
+              disabled={loading}
+              aria-label={cCopy.refresh}
+              title={cCopy.refresh}
+              className="inline-flex h-7 w-7 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${loading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
 
-          {/* Primary Segmented Navigation (Feed & Topics, People & Clubs, Groups, Moderation for moderator/admin only) */}
-          <nav
-            aria-label="Campus Community sections"
-            className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3.5 dark:border-slate-800"
-          >
-            {(
-              [
-                { id: 'feed', label: cCopy.tabs.feed },
-                { id: 'people', label: cCopy.tabs.people },
-                { id: 'groups', label: cCopy.tabs.groups },
-                ...(canSeeModerationTab
-                  ? [
-                      {
-                        id: 'moderation' as CommunityPrimaryTab,
-                        label:
-                          openReportsCount > 0
-                            ? `${cCopy.tabs.moderation} (${openReportsCount})`
-                            : cCopy.tabs.moderation,
-                      },
-                    ]
-                  : []),
-              ] as Array<{ id: CommunityPrimaryTab; label: string }>
-            ).map((tab) => {
-              const isTabActive = activeSubScreen === null && activeTab === tab.id;
-              return (
+            {myProfile && (
+              <div className="relative">
                 <button
-                  key={tab.id}
+                  ref={profileButtonRef}
                   type="button"
-                  onClick={() => {
-                    setActiveSubScreen(null);
-                    setActiveTab(tab.id);
+                  aria-haspopup="menu"
+                  aria-expanded={profileMenuOpen}
+                  aria-label="Community account menu"
+                  onClick={() => setProfileMenuOpen((open) => !open)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' && !profileMenuOpen) {
+                      e.preventDefault();
+                      setProfileMenuOpen(true);
+                    }
                   }}
-                  aria-current={isTabActive ? 'page' : undefined}
-                  className={
-                    isTabActive
-                      ? 'min-h-[38px] rounded-xl bg-krmu-navy px-3.5 py-2 text-xs font-semibold text-white dark:bg-krmu-gold dark:text-slate-950'
-                      : 'min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-krmu-navy/40 hover:text-krmu-navy dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200'
-                  }
+                  className={`inline-flex h-7 sm:h-9 items-center gap-1 sm:gap-1.5 rounded-xl border px-1 sm:px-2.5 text-xs font-semibold transition-colors ${
+                    activeSubScreen !== null || profileMenuOpen
+                      ? 'border-krmu-navy bg-krmu-navy text-white dark:border-krmu-gold dark:bg-krmu-gold dark:text-slate-950'
+                      : 'border-slate-200 bg-white text-slate-900 hover:border-krmu-navy/40 dark:border-slate-700 dark:bg-slate-950 dark:text-white'
+                  }`}
                 >
-                  {tab.label}
+                  <span className="flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-lg bg-krmu-navy/10 text-[10px] font-bold text-krmu-navy dark:bg-krmu-gold/20 dark:text-krmu-gold">
+                    {getInitials(myProfile.realName)}
+                  </span>
+                  <span className="hidden sm:inline max-w-[130px] truncate">
+                    {myProfile.realName}
+                  </span>
+                  {unreadNotifCount > 0 && unreadNotifBadge && (
+                    <span
+                      aria-label={`${unreadNotifBadge} unread notifications`}
+                      className="inline-flex min-w-[14px] sm:min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1 py-0.5 text-[8.5px] sm:text-[10px] font-bold leading-none text-white tabular-nums"
+                    >
+                      {unreadNotifBadge}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`hidden sm:inline h-3.5 w-3.5 shrink-0 transition-transform ${
+                      profileMenuOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
                 </button>
-              );
-            })}
-          </nav>
-        </header>
+
+                {profileMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40 bg-slate-950/40 sm:hidden"
+                      aria-hidden="true"
+                      onClick={() => closeProfileMenu(false)}
+                    />
+                    <div
+                      ref={profileMenuRef}
+                      role="menu"
+                      aria-label="Community account menu"
+                      className="fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-slate-200 bg-white p-2 pb-4 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:mt-2 sm:w-64 sm:origin-top-right sm:rounded-xl sm:border sm:p-1.5 sm:shadow-lg dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      <div className="border-b border-slate-100 px-3 py-2 text-xs dark:border-slate-800">
+                        <p className="truncate font-semibold text-slate-900 dark:text-white">
+                          {myProfile.realName}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="tabular-nums">{myProfile.followersCount}</span>{' '}
+                          {cCopy.followersLabel}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setActiveSubScreen('profile');
+                          closeProfileMenu(false);
+                        }}
+                        className={`mt-1 flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                          activeSubScreen === 'profile'
+                            ? 'bg-krmu-gold-soft/70 font-semibold text-krmu-navy dark:bg-amber-500/20 dark:text-amber-200'
+                            : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <UserCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{cCopy.tabs.profile}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setActiveSubScreen('notifications');
+                          closeProfileMenu(false);
+                        }}
+                        className={`mt-0.5 flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                          unreadNotifCount > 0
+                            ? 'bg-amber-50 font-bold text-krmu-navy hover:bg-amber-100/80 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25'
+                            : activeSubScreen === 'notifications'
+                              ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-800 dark:text-white'
+                              : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Bell
+                            className={`h-4 w-4 shrink-0 ${
+                              unreadNotifCount > 0
+                                ? 'text-krmu-navy dark:text-krmu-gold'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>{cCopy.tabs.notifications}</span>
+                        </span>
+                        {unreadNotifCount > 0 && unreadNotifBadge && (
+                          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
+                            {unreadNotifBadge}
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeProfileMenu(false);
+                          onBackToHub();
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <Home
+                          className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400"
+                          aria-hidden="true"
+                        />
+                        <span>{cCopy.backToHubMenu}</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Single Sticky Tab Bar Directly Under Header */}
+      <div className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-3 backdrop-blur-xs sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+        <nav
+          aria-label="Campus Community sections"
+          className="mx-auto flex max-w-6xl items-center gap-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {(
+            [
+              { id: 'feed', label: cCopy.tabs.feed },
+              { id: 'people', label: cCopy.tabs.people },
+              { id: 'groups', label: cCopy.tabs.groups },
+              ...(canSeeModerationTab
+                ? [
+                    {
+                      id: 'moderation' as CommunityPrimaryTab,
+                      label:
+                        openReportsCount > 0
+                          ? `${cCopy.tabs.moderation} (${openReportsCount})`
+                          : cCopy.tabs.moderation,
+                    },
+                  ]
+                : []),
+            ] as Array<{ id: CommunityPrimaryTab; label: string }>
+          ).map((tab) => {
+            const isTabActive = activeSubScreen === null && activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveSubScreen(null);
+                  setActiveTab(tab.id);
+                }}
+                aria-current={isTabActive ? 'page' : undefined}
+                className={`min-h-[42px] shrink-0 border-b-2 px-3 py-2 text-xs sm:text-sm transition-colors ${
+                  isTabActive
+                    ? 'border-krmu-navy font-semibold text-krmu-navy dark:border-krmu-gold dark:text-krmu-gold'
+                    : 'border-transparent font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Main Content Container */}
+      <div className="mx-auto max-w-6xl space-y-4 px-3 py-4 sm:px-6 sm:py-5">
+        {/* Thin Dismissible Demo Notice */}
+        {activeSubScreen === null && hasDemoItems && !demoBannerDismissed && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/35 dark:text-amber-200">
+            <span>
+              <strong className="font-semibold">{cCopy.demoContentLabel}</strong>{' '}
+              {cCopy.demoContentDesc}
+            </span>
+            <button
+              type="button"
+              onClick={dismissDemoBanner}
+              aria-label="Dismiss demo notice"
+              className="shrink-0 rounded-lg p-1 text-amber-800 hover:bg-amber-200/60 dark:text-amber-200 dark:hover:bg-amber-900/50"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         {/* Feedback Banners */}
         {statusError && (
           <div
             role="alert"
-            className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200"
+            className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-900 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200"
           >
             <span>{statusError}</span>
             <button
               type="button"
               onClick={() => setStatusError(null)}
-              className="font-semibold underline"
+              className="shrink-0 font-semibold underline"
             >
               Dismiss
             </button>
@@ -1839,13 +2050,13 @@ export function CampusCommunityView({
         {statusSuccess && (
           <div
             role="status"
-            className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-200"
+            className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-200"
           >
             <span>{statusSuccess}</span>
             <button
               type="button"
               onClick={() => setStatusSuccess(null)}
-              className="font-semibold underline"
+              className="shrink-0 font-semibold underline"
             >
               Dismiss
             </button>
@@ -1853,326 +2064,171 @@ export function CampusCommunityView({
         )}
 
         {/* =================================================================
-            TAB 1: FEED & TOPICS
+            TAB 1: FEED
            ================================================================= */}
         {activeSubScreen === null && activeTab === 'feed' && (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {/* Left Topic Sidebar */}
-            <aside className="space-y-4 lg:col-span-4">
-              <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Feed View
-                </h3>
-                <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      { id: 'all', label: 'All Campus' },
-                      { id: 'my_feed', label: 'Following & Groups' },
-                      { id: 'find_teammates', label: 'Find Teammates' },
-                      { id: 'achievements', label: 'Achievements' },
-                    ] as Array<{ id: FeedScope; label: string }>
-                  ).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setFeedScope(item.id)}
-                      className={
-                        feedScope === item.id
-                          ? 'rounded-xl bg-krmu-navy px-2.5 py-2 text-xs font-semibold text-white dark:bg-krmu-gold dark:text-slate-950'
-                          : 'rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:border-krmu-navy/40 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300'
-                      }
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-
-                <h3 className="mt-5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Topic Threads
-                </h3>
-                <div className="mt-2 space-y-1">
+          <div className="lg:grid lg:grid-cols-[200px_minmax(0,720px)] xl:grid-cols-[220px_minmax(0,720px)_220px] lg:justify-center lg:gap-6">
+            {/* Slim Sticky Desktop Topics Left Column */}
+            <aside className="hidden lg:block" aria-label="Topic filter">
+              <div className="sticky top-14 space-y-1">
+                <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Topics
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTopic('all')}
+                  className={`w-full rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                    selectedTopic === 'all'
+                      ? 'bg-krmu-gold-soft/80 font-semibold text-krmu-navy dark:bg-amber-500/20 dark:text-amber-200'
+                      : 'font-medium text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  All topics
+                </button>
+                {topicsList.map((topic) => (
                   <button
+                    key={topic.id}
                     type="button"
-                    onClick={() => setSelectedTopic('all')}
-                    className={`w-full rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors ${
-                      selectedTopic === 'all'
+                    onClick={() => setSelectedTopic(topic.id)}
+                    className={`w-full rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                      selectedTopic === topic.id
                         ? 'bg-krmu-gold-soft/80 font-semibold text-krmu-navy dark:bg-amber-500/20 dark:text-amber-200'
-                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        : 'font-medium text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800'
                     }`}
                   >
-                    All Topics
+                    {topic.label}
                   </button>
-                  {topicsList.map((topic) => (
-                    <button
-                      key={topic.id}
-                      type="button"
-                      onClick={() => setSelectedTopic(topic.id)}
-                      className={`w-full rounded-xl px-3 py-2 text-left text-xs transition-colors ${
-                        selectedTopic === topic.id
-                          ? 'bg-krmu-gold-soft/80 font-semibold text-krmu-navy dark:bg-amber-500/20 dark:text-amber-200'
-                          : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      <p className="font-medium">{topic.label}</p>
-                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        {topic.description}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </section>
-
-              <section className="rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <p className="font-semibold text-slate-900 dark:text-white">
-                  Pilot Format Guardrails
-                </p>
-                <p className="mt-1 leading-relaxed text-slate-600 dark:text-slate-300">
-                  Text and verified <span className="font-mono">http(s)://</span> links only. Image uploads, file attachments, direct messaging, and relationship status are disabled.
-                </p>
-              </section>
+                ))}
+              </div>
             </aside>
 
-            {/* Main Feed Column */}
-            <div className="space-y-4 lg:col-span-8">
-              {/* Composer Bar */}
-              <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                      Share an Update, Link, Achievement, or Teammate Call
-                    </h3>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Text and HTTPS links only · Moderated under Community Guidelines
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setComposerOpen((o) => !o)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-krmu-navy px-3.5 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{composerOpen ? 'Hide Composer' : 'New Post'}</span>
-                  </button>
+            {/* Centered ~720px Feed Column */}
+            <div className="mx-auto w-full max-w-[720px] space-y-4">
+              {/* One Compact Row: Segmented Feed Controls + Mobile Topic Dropdown */}
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  role="tablist"
+                  aria-label="Feed filter"
+                  className="inline-flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-0.5 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden dark:border-slate-800 dark:bg-slate-900"
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'my_feed', label: 'Following' },
+                      { id: 'find_teammates', label: 'Teammates' },
+                      { id: 'achievements', label: 'Achievements' },
+                    ] as Array<{ id: FeedScope; label: string }>
+                  ).map((item) => {
+                    const active = feedScope === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setFeedScope(item.id)}
+                        className={`shrink-0 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-medium transition-colors ${
+                          active
+                            ? 'bg-white font-semibold text-krmu-navy shadow-2xs dark:bg-slate-800 dark:text-krmu-gold'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {composerOpen && (
-                  <form
-                    onSubmit={(e) => void handleCreatePost(e)}
-                    className="mt-4 space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800"
+                {/* Topic Dropdown (Mobile / Tablet only; desktop uses left sticky column) */}
+                <div ref={topicMenuWrapRef} className="relative shrink-0 lg:hidden">
+                  <button
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded={topicMenuOpen}
+                    onClick={() => setTopicMenuOpen((o) => !o)}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-krmu-navy/40 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
                   >
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div>
-                        <label
-                          htmlFor="post-type"
-                          className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                        >
-                          Post Type
-                        </label>
-                        <select
-                          id="post-type"
-                          value={postType}
-                          onChange={(e) => setPostType(e.target.value as CommunityPostType)}
-                          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                        >
-                          <option value="discussion">Text Discussion</option>
-                          <option value="link">Resource Link</option>
-                          <option value="find_teammates">Find Teammates</option>
-                          <option value="achievement">Achievement (Cert / Project)</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="post-topic"
-                          className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                        >
-                          Topic Thread
-                        </label>
-                        <select
-                          id="post-topic"
-                          value={postTopic}
-                          onChange={(e) => setPostTopic(e.target.value as CommunityTopicId)}
-                          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                        >
-                          {topicsList.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="post-audience"
-                          className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                        >
-                          Audience
-                        </label>
-                        <select
-                          id="post-audience"
-                          value={postScope === 'campus' ? 'campus' : postGroupId}
-                          onChange={(e) => {
-                            if (e.target.value === 'campus') {
-                              setPostScope('campus');
-                              setPostGroupId('');
-                            } else {
-                              setPostScope('group');
-                              setPostGroupId(e.target.value);
-                            }
-                          }}
-                          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                        >
-                          <option value="campus">Campus-wide</option>
-                          {myJoinedGroups.map((g) => (
-                            <option key={g.id} value={g.id}>
-                              Group: {g.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
+                    <span className="max-w-[96px] truncate">
+                      {selectedTopic === 'all' ? 'Topic' : activeTopicLabel}
+                    </span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+                        topicMenuOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
 
-                    {postType === 'find_teammates' && (
-                      <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950">
-                        <div>
-                          <label
-                            htmlFor="teammate-kind"
-                            className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                          >
-                            Team Activity
-                          </label>
-                          <select
-                            id="teammate-kind"
-                            value={teammateKind}
-                            onChange={(e) =>
-                              setTeammateKind(e.target.value as CommunityTeammateKind)
-                            }
-                            className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                          >
-                            <option value="project">Semester / Capstone Project</option>
-                            <option value="hackathon">Hackathon Team</option>
-                            <option value="study_group">Study Group</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label
-                            htmlFor="teammate-roles"
-                            className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                          >
-                            Roles / Skills Needed
-                          </label>
-                          <input
-                            id="teammate-roles"
-                            type="text"
-                            maxLength={200}
-                            value={rolesNeeded}
-                            onChange={(e) => setRolesNeeded(e.target.value)}
-                            placeholder="e.g., Frontend React dev, UI/UX, Pitch presenter"
-                            className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {postType === 'achievement' && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-                        <label
-                          htmlFor="ach-category"
-                          className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                        >
-                          Achievement Category (Eligible for &ldquo;Verified by faculty&rdquo; badge)
-                        </label>
-                        <select
-                          id="ach-category"
-                          value={achievementCategory}
-                          onChange={(e) =>
-                            setAchievementCategory(
-                              e.target.value as CommunityAchievementCategory,
-                            )
-                          }
-                          className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                        >
-                          <option value="project">Academic / Technical Project</option>
-                          <option value="certificate">Verified Course Certificate</option>
-                        </select>
-                      </div>
-                    )}
-
-                    <div>
-                      <label
-                        htmlFor="post-title"
-                        className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                      >
-                        Title
-                      </label>
-                      <input
-                        id="post-title"
-                        type="text"
-                        required
-                        maxLength={180}
-                        value={postTitle}
-                        onChange={(e) => setPostTitle(e.target.value)}
-                        placeholder="Clear headline..."
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="post-body"
-                        className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                      >
-                        Body (Text only)
-                      </label>
-                      <textarea
-                        id="post-body"
-                        rows={3}
-                        required
-                        maxLength={2000}
-                        value={postBody}
-                        onChange={(e) => setPostBody(e.target.value)}
-                        placeholder="Write your question, update, project summary, or call for teammates..."
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="post-link"
-                        className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                      >
-                        Reference Link (optional https:// URL — no file or image uploads)
-                      </label>
-                      <input
-                        id="post-link"
-                        type="url"
-                        maxLength={500}
-                        value={postLinkUrl}
-                        onChange={(e) => setPostLinkUrl(e.target.value)}
-                        placeholder="https://..."
-                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                      />
-                    </div>
-
-                    <div className="flex justify-end gap-2">
+                  {topicMenuOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="Filter by topic"
+                      className="absolute right-0 z-30 mt-1.5 w-64 max-w-[calc(100vw-1.5rem)] origin-top-right rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+                    >
                       <button
                         type="button"
-                        onClick={() => setComposerOpen(false)}
-                        className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                        role="option"
+                        aria-selected={selectedTopic === 'all'}
+                        onClick={() => {
+                          setSelectedTopic('all');
+                          setTopicMenuOpen(false);
+                        }}
+                        className={`flex w-full flex-col rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+                          selectedTopic === 'all'
+                            ? 'bg-krmu-gold-soft/80 font-semibold text-krmu-navy dark:bg-amber-500/20 dark:text-amber-200'
+                            : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                        }`}
                       >
-                        Cancel
+                        <span className="font-semibold">All topics</span>
                       </button>
-                      <button
-                        type="submit"
-                        disabled={postingBusy}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-krmu-navy px-4 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light disabled:opacity-50 dark:bg-krmu-gold dark:text-slate-950"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        <span>{postingBusy ? 'Publishing...' : 'Publish Post'}</span>
-                      </button>
+                      {topicsList.map((topic) => {
+                        const active = selectedTopic === topic.id;
+                        return (
+                          <button
+                            key={topic.id}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            onClick={() => {
+                              setSelectedTopic(topic.id);
+                              setTopicMenuOpen(false);
+                            }}
+                            className={`mt-0.5 flex w-full flex-col rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+                              active
+                                ? 'bg-krmu-gold-soft/80 font-semibold text-krmu-navy dark:bg-amber-500/20 dark:text-amber-200'
+                                : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="font-semibold">{topic.label}</span>
+                            <span className="mt-0.5 text-[11px] font-normal leading-snug text-slate-500 dark:text-slate-400">
+                              {topic.description}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </form>
-                )}
-              </section>
+                  )}
+                </div>
+              </div>
+
+              {/* Compact Single-Row Composer Bar */}
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen(true)}
+                  className="min-w-0 flex-1 text-left text-xs sm:text-sm text-slate-500 hover:text-slate-800 truncate dark:text-slate-400 dark:hover:text-slate-200"
+                >
+                  Share an update, link, achievement or teammate call
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen(true)}
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-krmu-navy px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>New post</span>
+                </button>
+              </div>
 
               {hiddenMutedPostsCount > 0 && (
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
@@ -2189,14 +2245,40 @@ export function CampusCommunityView({
                 </div>
               )}
 
-              {/* Posts List */}
-              {visiblePosts.length === 0 ? (
-                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-                  No posts match your current filter. Try switching to <strong>All Campus</strong> or start a new discussion.
+              {/* Posts List / Skeleton / Empty State */}
+              {isInitialLoading ? (
+                <FeedSkeletonList />
+              ) : visiblePosts.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+                  <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                    No posts yet. Be the first to share something.
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setComposerOpen(true)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-krmu-navy px-4 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>New post</span>
+                    </button>
+                    {(feedScope !== 'all' || selectedTopic !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFeedScope('all');
+                          setSelectedTopic('all');
+                        }}
+                        className="min-h-[38px] rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        Show all posts
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {visiblePosts.map((post) => {
+                  {displayedPosts.map((post) => {
                     const isOwn = post.authorUid === signedInUser?.uid;
                     const authorProfile = profilesById.get(post.authorUid);
                     const isLiked = likedPostIdSet.has(post.id);
@@ -2208,196 +2290,218 @@ export function CampusCommunityView({
                       loadedComments.length,
                     );
                     const draft = commentDrafts[post.id] ?? { body: '', linkUrl: '' };
+                    const displayTitle = formatCommunityPostTitle(
+                      post.title,
+                      post.isDemo,
+                    );
+                    const postDateIso = resolveCommunityItemDateIso(
+                      post.id,
+                      post.createdAtIso,
+                      post.isDemo,
+                    );
+                    const typeTag = getPostTypeTag(post);
+
+                    const menuItems: CardActionMenuItem[] = [];
+                    if (
+                      canVerifyFaculty &&
+                      post.postType === 'achievement' &&
+                      !post.facultyVerified
+                    ) {
+                      menuItems.push({
+                        id: 'verify',
+                        label: 'Mark verified',
+                        tone: 'positive',
+                        onClick: () => void handleVerifyAchievement(post),
+                      });
+                    }
+                    if (!isOwn) {
+                      menuItems.push({
+                        id: 'mute',
+                        label: isMuted ? 'Unmute author' : 'Mute author',
+                        onClick: () =>
+                          void handleToggleMute(post.authorUid, post.authorName),
+                      });
+                      menuItems.push({
+                        id: 'block',
+                        label: 'Block author',
+                        tone: 'danger',
+                        onClick: () => requestBlockUser(post.authorUid, post.authorName),
+                      });
+                      menuItems.push({
+                        id: 'report',
+                        label: 'Report post',
+                        onClick: () =>
+                          setReportingTarget({
+                            type: 'post',
+                            id: post.id,
+                            authorUid: post.authorUid,
+                            label: displayTitle,
+                          }),
+                      });
+                    }
 
                     return (
                       <article
                         key={post.id}
-                        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+                        className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
                       >
-                        {/* Author Header */}
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="flex items-start gap-3">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-krmu-navy text-xs font-bold text-krmu-gold dark:bg-krmu-gold dark:text-slate-950">
-                              {getInitials(post.authorName)}
-                            </div>
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
+                        {/* Top Header: Avatar + Name + Demo Badge + Single Meta Line | Right Tag + 3-dot Menu */}
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-krmu-navy text-xs font-bold text-krmu-gold dark:bg-krmu-gold dark:text-slate-950">
+                            {getInitials(post.authorName)}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5">
                                 {authorProfile ? (
                                   <button
                                     type="button"
                                     onClick={() => setViewingProfile(authorProfile)}
-                                    className="font-semibold text-sm text-slate-900 hover:underline dark:text-white"
+                                    className="truncate text-left text-sm font-semibold text-slate-900 hover:underline dark:text-white"
                                   >
                                     {post.authorName}
                                   </button>
                                 ) : (
-                                  <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                                  <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                                     {post.authorName}
                                   </span>
                                 )}
                                 {post.isDemo && (
-                                  <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
+                                  <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
                                     Demo
                                   </span>
                                 )}
-                                {post.facultyVerified && (
-                                  <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:text-emerald-200">
-                                    <BadgeCheck className="h-3 w-3" />
-                                    Verified by faculty
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1">
+                                {typeTag && (
+                                  <span
+                                    className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${typeTag.className}`}
+                                  >
+                                    {typeTag.label}
                                   </span>
                                 )}
+                                <CardActionMenu
+                                  label={`Actions for post by ${post.authorName}`}
+                                  items={menuItems}
+                                />
                               </div>
-                              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                                <span className="capitalize">{post.authorAccountType}</span>
-                                {' · '}
-                                {topicLabelMap.get(post.topicId) ?? post.topicId}
-                                {post.visibilityScope === 'group' && post.groupName
-                                  ? ` · Group: ${post.groupName}`
-                                  : ' · Campus-wide'}
-                                {' · '}
-                                {formatDateShort(post.createdAtIso)}
-                              </p>
                             </div>
-                          </div>
 
-                          {/* Safety Controls on Every Post */}
-                          {!isOwn && (
-                            <div className="flex items-center gap-1 text-[11px]">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleToggleMute(post.authorUid, post.authorName)
-                                }
-                                title={isMuted ? 'Unmute author' : 'Mute author'}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                              >
-                                <VolumeX className="h-3 w-3" />
-                                <span>{isMuted ? 'Unmute' : 'Mute'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleBlockUser(post.authorUid, post.authorName)
-                                }
-                                title="Block author"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-rose-700 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-300 dark:hover:bg-rose-950/40"
-                              >
-                                <Ban className="h-3 w-3" />
-                                <span>Block</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setReportingTarget({
-                                    type: 'post',
-                                    id: post.id,
-                                    authorUid: post.authorUid,
-                                    label: post.title,
-                                  })
-                                }
-                                title="Report post"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                              >
-                                <Flag className="h-3 w-3" />
-                                <span>Report</span>
-                              </button>
-                            </div>
-                          )}
+                            <p className="mt-0.5 text-xs leading-snug text-slate-500 dark:text-slate-400">
+                              <span className="capitalize">{post.authorAccountType}</span>
+                              {' · '}
+                              {topicLabelMap.get(post.topicId) ?? post.topicId}
+                              {post.visibilityScope === 'group' && post.groupName
+                                ? ` · ${post.groupName}`
+                                : ' · Campus-wide'}
+                              {' · '}
+                              <span className="tabular-nums">
+                                {formatRelativeTime(postDateIso)}
+                              </span>
+                            </p>
+                          </div>
                         </div>
 
-                        {/* Special Callouts for Teammates / Achievements / Shares */}
-                        {post.postType === 'find_teammates' && (
-                          <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-950 dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-200">
-                            <span className="font-semibold">
-                              Find Teammates ({post.teammateKind.replace('_', ' ') || 'project'}):
-                            </span>{' '}
-                            {post.rolesNeeded || 'Open collaboration roles'}
-                          </div>
-                        )}
+                        {/* Title */}
+                        <h4 className="mt-3 font-display text-[17px] sm:text-lg font-bold leading-snug text-slate-900 dark:text-white">
+                          {displayTitle}
+                        </h4>
 
+                        {/* Concise Sub-info for Achievements / Teammates / Shared Notes (no loud full-width boxes) */}
                         {post.postType === 'achievement' && (
-                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
-                            <span>
-                              <strong>
-                                {post.achievementCategory === 'certificate'
-                                  ? 'Certificate Achievement'
-                                  : 'Student Project Achievement'}
-                              </strong>
-                              {post.facultyVerified && post.verifiedByFacultyName
-                                ? ` · Verified by ${post.verifiedByFacultyName}`
-                                : ' · Pending optional faculty review'}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                post.facultyVerified
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:text-emerald-200'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {post.facultyVerified && (
+                                <BadgeCheck className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              <span>
+                                {post.facultyVerified
+                                  ? 'Verified by faculty'
+                                  : 'Pending review'}
+                              </span>
                             </span>
-                            {canVerifyFaculty && !post.facultyVerified && (
-                              <button
-                                type="button"
-                                onClick={() => void handleVerifyAchievement(post)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800"
-                              >
-                                <BadgeCheck className="h-3.5 w-3.5" />
-                                <span>Mark Verified by Faculty</span>
-                              </button>
+                            {post.facultyVerified && post.verifiedByFacultyName && (
+                              <span className="text-slate-500 dark:text-slate-400">
+                                by {post.verifiedByFacultyName}
+                              </span>
                             )}
                           </div>
                         )}
 
-                        {post.sharedFromPostId && post.sharedPreview && (
-                          <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-                            Shared from: {post.sharedPreview}
-                          </div>
+                        {post.postType === 'find_teammates' && (
+                          <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300">
+                            <span className="font-semibold text-sky-800 dark:text-sky-300">
+                              {post.teammateKind.replace('_', ' ') || 'Project'}:
+                            </span>{' '}
+                            {post.rolesNeeded || 'Open collaboration roles'}
+                          </p>
                         )}
 
-                        {/* Post Content */}
-                        <h4 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-white">
-                          {post.title}
-                        </h4>
-                        <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                          {post.body}
-                        </p>
+                        {post.sharedFromPostId && post.sharedPreview && (
+                          <p className="mt-1.5 border-l-2 border-slate-200 pl-3 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                            Shared from: {post.sharedPreview}
+                          </p>
+                        )}
 
+                        {/* 16px Body with 3-Line Clamp & Read More Toggle */}
+                        <ExpandablePostBody body={post.body} />
+
+                        {/* Link Chip */}
                         {post.linkUrl && (
                           <a
                             href={post.linkUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-krmu-navy hover:border-krmu-navy/50 dark:border-slate-700 dark:bg-slate-950 dark:text-krmu-gold"
+                            className="mt-3 inline-flex max-w-full items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-krmu-navy hover:border-krmu-navy/40 dark:border-slate-700 dark:bg-slate-950 dark:text-krmu-gold"
                           >
-                            <Link2 className="h-3.5 w-3.5" />
-                            <span>{formatDomain(post.linkUrl)}</span>
-                            <ExternalLink className="h-3 w-3" />
+                            <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{formatDomain(post.linkUrl)}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                           </a>
                         )}
 
-                        {/* Engagement Bar */}
+                        {/* Footer: Like, Reply, Share */}
                         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
                           <button
                             type="button"
                             onClick={() => void handleToggleLike(post)}
-                            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-medium transition-colors ${
+                            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 font-medium transition-colors ${
                               isLiked
                                 ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200'
-                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800'
                             }`}
                           >
-                            <Heart className={`h-3.5 w-3.5 ${isLiked ? 'fill-current' : ''}`} />
+                            <Heart
+                              className={`h-3.5 w-3.5 ${isLiked ? 'fill-current' : ''}`}
+                              aria-hidden="true"
+                            />
                             <span className="tabular-nums">{post.likesCount}</span>
+                            <span>Like</span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => void handleToggleComments(post.id)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
                           >
-                            <MessageSquare className="h-3.5 w-3.5" />
+                            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                             <span className="tabular-nums">{displayedCommentCount}</span>
-                            <span>Replies</span>
+                            <span>Reply</span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => setSharingPost(post)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
                           >
-                            <Share2 className="h-3.5 w-3.5" />
+                            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span className="tabular-nums">{post.sharesCount}</span>
                             <span>Share</span>
                           </button>
@@ -2415,6 +2519,11 @@ export function CampusCommunityView({
                                 {loadedComments.map((cmt) => {
                                   const isOwnComment =
                                     cmt.authorUid === signedInUser?.uid;
+                                  const commentDateIso = resolveCommunityItemDateIso(
+                                    cmt.id,
+                                    cmt.createdAtIso,
+                                    cmt.isDemo,
+                                  );
                                   return (
                                     <li
                                       key={cmt.id}
@@ -2426,7 +2535,10 @@ export function CampusCommunityView({
                                             {cmt.authorName}
                                           </span>
                                           <span className="text-[11px] capitalize text-slate-500">
-                                            · {cmt.authorAccountType} · {formatDateShort(cmt.createdAtIso)}
+                                            · {cmt.authorAccountType} ·{' '}
+                                            <span className="tabular-nums">
+                                              {formatRelativeTime(commentDateIso)}
+                                            </span>
                                           </span>
                                           {cmt.isDemo && (
                                             <span className="rounded border border-amber-300 bg-amber-50 px-1 py-0.2 text-[10px] font-bold uppercase text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
@@ -2451,7 +2563,7 @@ export function CampusCommunityView({
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                void handleBlockUser(
+                                                requestBlockUser(
                                                   cmt.authorUid,
                                                   cmt.authorName,
                                                 )
@@ -2477,7 +2589,7 @@ export function CampusCommunityView({
                                           </div>
                                         )}
                                       </div>
-                                      <p className="mt-1.5 text-slate-700 dark:text-slate-300">
+                                      <p className="mt-1.5 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
                                         {cmt.body}
                                       </p>
                                       {cmt.linkUrl && (
@@ -2541,6 +2653,18 @@ export function CampusCommunityView({
                       </article>
                     );
                   })}
+
+                  {hasMorePosts && (
+                    <div className="flex justify-center pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setFeedVisibleCount((c) => c + 10)}
+                        className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-5 py-2 text-xs font-semibold text-slate-700 hover:border-krmu-navy/40 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        Load more
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2548,27 +2672,27 @@ export function CampusCommunityView({
         )}
 
         {/* =================================================================
-            TAB 2: PEOPLE & CLUBS
+            TAB 2: PEOPLE AND CLUBS
            ================================================================= */}
         {activeSubScreen === null && activeTab === 'people' && (
           <div className="space-y-4">
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                    Follow Students, Seniors, Faculty &amp; Official Clubs
+                  <h3 className="font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-white">
+                    People and Clubs
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Section visibility respects each member&apos;s privacy controls (Everyone / My groups / Only me). Faculty &amp; club accounts are created only by an Admin.
+                    Connect with verified students, seniors, faculty, and official campus clubs.
                   </p>
                 </div>
                 {isAdmin && (
                   <button
                     type="button"
                     onClick={() => setAdminCreateOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-krmu-navy px-3.5 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
+                    className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-krmu-navy px-3.5 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
                   >
-                    <UserPlus className="h-3.5 w-3.5" />
+                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Admin: Create Faculty / Club</span>
                   </button>
                 )}
@@ -2677,7 +2801,7 @@ export function CampusCommunityView({
               )}
 
               {/* Search & Role Filters */}
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center">
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
@@ -2688,7 +2812,7 @@ export function CampusCommunityView({
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-krmu-navy focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {(
                     [
                       { id: 'all', label: 'All' },
@@ -2705,8 +2829,8 @@ export function CampusCommunityView({
                       onClick={() => setPeopleFilter(f.id)}
                       className={
                         peopleFilter === f.id
-                          ? 'rounded-xl bg-krmu-navy px-3 py-1.5 text-xs font-semibold text-white dark:bg-krmu-gold dark:text-slate-950'
-                          : 'rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                          ? 'shrink-0 rounded-xl bg-krmu-navy px-3 py-1.5 text-xs font-semibold text-white dark:bg-krmu-gold dark:text-slate-950'
+                          : 'shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-krmu-navy/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
                       }
                     >
                       {f.label}
@@ -2716,469 +2840,383 @@ export function CampusCommunityView({
               </div>
             </section>
 
-            {/* Directory Grid */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {filteredPeople.map((person) => {
-                const isSelf = person.uid === signedInUser?.uid;
-                const isFollowing = followingSet.has(person.uid);
-                const isMuted = mutedSet.has(person.uid);
-                const sharedGroup = sharesActiveGroupWith(person.uid);
-                const canSeeAcademic =
-                  isSelf ||
-                  person.sectionVisibility?.academic === 'everyone' ||
-                  (person.sectionVisibility?.academic === 'my_groups' && sharedGroup);
-                const canSeeCollab =
-                  isSelf ||
-                  person.sectionVisibility?.collaborate === 'everyone' ||
-                  (person.sectionVisibility?.collaborate === 'my_groups' && sharedGroup);
-
-                return (
-                  <div
-                    key={person.uid}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+            {/* Directory Grid: 1 col mobile, 2–3 cols desktop */}
+            {isInitialLoading ? (
+              <DirectoryGridSkeleton />
+            ) : filteredPeople.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  No people or clubs match this filter yet.
+                </p>
+                {(peopleSearch.trim() !== '' || peopleFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPeopleSearch('');
+                      setPeopleFilter('all');
+                    }}
+                    className="mt-3 min-h-[38px] rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3">
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-krmu-navy text-xs font-bold text-krmu-gold dark:bg-krmu-gold dark:text-slate-950">
-                            {getInitials(person.realName)}
-                          </div>
-                          <div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <h4 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                                {person.realName}
-                              </h4>
-                              {person.isDemo && (
-                                <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
-                                  Demo
-                                </span>
-                              )}
-                            </div>
-                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                              <span className="capitalize font-medium">{person.accountType}</span>
-                              {' · '}
-                              <span className="tabular-nums">{person.followersCount}</span> followers
-                              {' · '}
-                              <span className="tabular-nums">{person.followingCount}</span> following
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setViewingProfile(person)}
-                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-krmu-navy/40 dark:border-slate-700 dark:text-slate-200"
-                        >
-                          View Profile
-                        </button>
-                      </div>
+                    Reset filters
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {filteredPeople.map((person) => {
+                  const isSelf = person.uid === signedInUser?.uid;
+                  const isFollowing = followingSet.has(person.uid);
+                  const isMuted = mutedSet.has(person.uid);
+                  const sharedGroup = sharesActiveGroupWith(person.uid);
+                  const canSeeAcademic =
+                    isSelf ||
+                    person.sectionVisibility?.academic === 'everyone' ||
+                    (person.sectionVisibility?.academic === 'my_groups' && sharedGroup);
+                  const canSeeBio =
+                    isSelf ||
+                    person.sectionVisibility?.bio === 'everyone' ||
+                    (person.sectionVisibility?.bio === 'my_groups' && sharedGroup);
+                  const canSeeCollab =
+                    isSelf ||
+                    person.sectionVisibility?.collaborate === 'everyone' ||
+                    (person.sectionVisibility?.collaborate === 'my_groups' && sharedGroup);
 
-                      <div className="mt-3 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                        {canSeeAcademic ? (
-                          <p>
-                            {person.programme} · {person.year}
-                          </p>
-                        ) : (
-                          <p className="inline-flex items-center gap-1 text-slate-400">
-                            <Lock className="h-3 w-3" />
-                            <span>Programme details private</span>
-                          </p>
-                        )}
+                  const personMenuItems: CardActionMenuItem[] = [
+                    {
+                      id: 'view',
+                      label: 'View profile',
+                      onClick: () => setViewingProfile(person),
+                    },
+                  ];
+                  if (!isSelf) {
+                    personMenuItems.push(
+                      {
+                        id: 'mute',
+                        label: isMuted ? 'Unmute' : 'Mute',
+                        onClick: () =>
+                          void handleToggleMute(person.uid, person.realName),
+                      },
+                      {
+                        id: 'block',
+                        label: 'Block',
+                        tone: 'danger',
+                        onClick: () => requestBlockUser(person.uid, person.realName),
+                      },
+                      {
+                        id: 'report',
+                        label: 'Report',
+                        onClick: () =>
+                          setReportingTarget({
+                            type: 'profile',
+                            id: person.uid,
+                            authorUid: person.uid,
+                            label: person.realName,
+                          }),
+                      },
+                    );
+                  }
+
+                  const shortDesc =
+                    (canSeeBio && person.bio) ||
+                    (canSeeAcademic
+                      ? `${person.programme} · ${person.year}`
+                      : 'Programme details kept private');
+
+                  return (
+                    <article
+                      key={person.uid}
+                      className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-krmu-navy text-xs font-bold text-krmu-gold dark:bg-krmu-gold dark:text-slate-950">
+                              {getInitials(person.realName)}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingProfile(person)}
+                                  className="min-w-0 truncate text-left font-display text-base font-bold text-slate-900 hover:underline dark:text-white"
+                                >
+                                  {person.realName}
+                                </button>
+                                {person.isDemo && (
+                                  <span className="shrink-0 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
+                                    Demo
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                                <span className="capitalize font-medium">
+                                  {person.accountType}
+                                </span>
+                                {' · '}
+                                <span className="tabular-nums">
+                                  {person.followersCount}
+                                </span>{' '}
+                                {person.followersCount === 1 ? 'follower' : 'followers'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <CardActionMenu
+                            label={`Actions for ${person.realName}`}
+                            items={personMenuItems}
+                          />
+                        </div>
+
+                        <p className="mt-3 line-clamp-2 text-base leading-relaxed text-slate-700 dark:text-slate-300">
+                          {shortDesc}
+                        </p>
+
                         {canSeeCollab && person.openToCollaborate && (
-                          <p className="font-medium text-emerald-700 dark:text-emerald-300">
+                          <p className="mt-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                             Open to collaborate
                           </p>
                         )}
                       </div>
-                    </div>
 
-                    {!isSelf && (
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                      <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                        {!isSelf ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleFollow(person)}
+                            className={
+                              isFollowing
+                                ? 'min-h-[36px] rounded-xl border border-krmu-navy/30 bg-krmu-gold-soft/75 px-3.5 py-1.5 text-xs font-semibold text-krmu-navy dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200'
+                                : 'min-h-[36px] rounded-xl bg-krmu-navy px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950'
+                            }
+                          >
+                            {isFollowing ? 'Following' : 'Follow'}
+                          </button>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                            Your profile
+                          </span>
+                        )}
+
                         <button
                           type="button"
-                          onClick={() => void handleToggleFollow(person)}
-                          className={
-                            isFollowing
-                              ? 'rounded-xl border border-krmu-navy/30 bg-krmu-gold-soft/75 px-3.5 py-1.5 text-xs font-semibold text-krmu-navy dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200'
-                              : 'rounded-xl bg-krmu-navy px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950'
-                          }
+                          onClick={() => setViewingProfile(person)}
+                          className="text-xs font-semibold text-slate-600 hover:text-krmu-navy dark:text-slate-300 dark:hover:text-krmu-gold"
                         >
-                          {isFollowing ? 'Following' : 'Follow'}
+                          View profile
                         </button>
-
-                        <div className="flex items-center gap-1 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleToggleMute(person.uid, person.realName)
-                            }
-                            className="rounded-lg border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-                          >
-                            {isMuted ? 'Unmute' : 'Mute'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleBlockUser(person.uid, person.realName)
-                            }
-                            className="rounded-lg border border-slate-200 px-2 py-1 text-rose-700 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-300"
-                          >
-                            Block
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setReportingTarget({
-                                type: 'profile',
-                                id: person.uid,
-                                authorUid: person.uid,
-                                label: person.realName,
-                              })
-                            }
-                            className="rounded-lg border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-                          >
-                            Report
-                          </button>
-                        </div>
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
         {/* =================================================================
             TAB 3: GROUPS
            ================================================================= */}
-        {activeSubScreen === null && activeTab === 'groups' && snapshot && (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <div className="space-y-4 lg:col-span-7">
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                      Campus Groups
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Create or join by course, hobby, club, hostel, or project. Public, private, and invite-only types supported.
-                    </p>
-                  </div>
+        {activeSubScreen === null && activeTab === 'groups' && (
+          <div className="space-y-4">
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-white">
+                    Campus Groups
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Join or create study circles, club spaces, and project cohorts.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreateGroupOpen(true)}
+                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-krmu-navy px-3.5 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Create Group</span>
+                </button>
+              </div>
+
+              <div className="mt-3.5 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'course', label: 'Course' },
+                    { id: 'hobby', label: 'Hobby' },
+                    { id: 'club', label: 'Club' },
+                    { id: 'hostel', label: 'Hostel' },
+                    { id: 'project', label: 'Project' },
+                  ] as const
+                ).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setGroupCategoryFilter(c.id)}
+                    className={
+                      groupCategoryFilter === c.id
+                        ? 'shrink-0 rounded-xl bg-krmu-navy px-3 py-1.5 text-xs font-semibold text-white dark:bg-krmu-gold dark:text-slate-950'
+                        : 'shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-krmu-navy/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                    }
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Groups Grid: 1 col mobile, 2–3 cols desktop */}
+            {isInitialLoading || !snapshot ? (
+              <DirectoryGridSkeleton />
+            ) : filteredGroups.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  No groups in this category yet.
+                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => setCreateGroupOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-krmu-navy px-3.5 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-krmu-navy px-4 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
                   >
-                    <Plus className="h-3.5 w-3.5" />
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Create Group</span>
                   </button>
-                </div>
-
-                <div className="mt-4 flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: 'all', label: 'All' },
-                      { id: 'course', label: 'Course' },
-                      { id: 'hobby', label: 'Hobby' },
-                      { id: 'club', label: 'Club' },
-                      { id: 'hostel', label: 'Hostel' },
-                      { id: 'project', label: 'Project' },
-                    ] as const
-                  ).map((c) => (
+                  {groupCategoryFilter !== 'all' && (
                     <button
-                      key={c.id}
                       type="button"
-                      onClick={() => setGroupCategoryFilter(c.id)}
-                      className={
-                        groupCategoryFilter === c.id
-                          ? 'rounded-xl bg-krmu-navy px-3 py-1.5 text-xs font-semibold text-white dark:bg-krmu-gold dark:text-slate-950'
-                          : 'rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
-                      }
+                      onClick={() => setGroupCategoryFilter('all')}
+                      className="min-h-[38px] rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      {c.label}
+                      Show all groups
                     </button>
-                  ))}
+                  )}
                 </div>
-              </section>
-
-              <div className="space-y-3">
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {filteredGroups.map((grp) => {
                   const myMembership = snapshot.memberships.find(
                     (m) => m.groupId === grp.id && m.userId === signedInUser?.uid,
                   );
-                  const isSelected = selectedGroup?.id === grp.id;
+
+                  const groupMenuItems: CardActionMenuItem[] = [
+                    {
+                      id: 'details',
+                      label: 'Details & rules',
+                      onClick: () => setSelectedGroupId(grp.id),
+                    },
+                  ];
+                  if (myMembership && myMembership.role !== 'admin') {
+                    groupMenuItems.push({
+                      id: 'leave',
+                      label: 'Leave group',
+                      tone: 'danger',
+                      onClick: () =>
+                        void leaveCommunityGroup({ membership: myMembership }).then(
+                          refreshCommunity,
+                        ),
+                    });
+                  }
 
                   return (
-                    <div
+                    <article
                       key={grp.id}
-                      className={`rounded-2xl border bg-white p-5 shadow-xs transition-colors dark:bg-slate-900 ${
-                        isSelected
-                          ? 'border-krmu-navy dark:border-krmu-gold'
-                          : 'border-slate-200 dark:border-slate-800'
-                      }`}
+                      className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h4 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                              {grp.name}
-                            </h4>
-                            {grp.isDemo && (
-                              <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
-                                Demo
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            <span className="capitalize">{grp.category}</span>
-                            {' · '}
-                            <span className="capitalize">
-                              {grp.visibility.replace('_', '-')}
-                            </span>
-                            {' · '}
-                            <span className="tabular-nums">{grp.memberCount}</span> members
-                          </p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedGroupId(grp.id)}
-                            className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-krmu-navy/40 dark:border-slate-700 dark:text-slate-200"
-                          >
-                            Details &amp; Rules
-                          </button>
-
-                          {!myMembership && grp.visibility !== 'invite_only' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleJoinOrRequest(grp)}
-                              className="rounded-xl bg-krmu-navy px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
-                            >
-                              {grp.visibility === 'public' ? 'Join Group' : 'Request Join'}
-                            </button>
-                          )}
-
-                          {!myMembership && grp.visibility === 'invite_only' && (
-                            <span className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950">
-                              Invite-only
-                            </span>
-                          )}
-
-                          {myMembership?.status === 'pending' && (
-                            <span className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200">
-                              Approval Pending
-                            </span>
-                          )}
-
-                          {myMembership?.status === 'invited' && (
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => void handleRespondInvite(grp.id, true)}
-                                className="rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white"
+                                onClick={() => setSelectedGroupId(grp.id)}
+                                className="min-w-0 truncate text-left font-display text-base font-bold text-slate-900 hover:underline dark:text-white"
                               >
-                                Accept Invite
+                                {grp.name}
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleRespondInvite(grp.id, false)}
-                                className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                              >
-                                Decline
-                              </button>
+                              {grp.isDemo && (
+                                <span className="shrink-0 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
+                                  Demo
+                                </span>
+                              )}
                             </div>
-                          )}
+                            <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                              <span className="capitalize">{grp.category}</span>
+                              {' · '}
+                              <span className="capitalize">
+                                {grp.visibility.replace('_', '-')}
+                              </span>
+                              {' · '}
+                              <span className="tabular-nums">{grp.memberCount}</span>{' '}
+                              {grp.memberCount === 1 ? 'member' : 'members'}
+                            </p>
+                          </div>
 
-                          {myMembership?.status === 'active' && (
-                            <span className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-200">
-                              {myMembership.role === 'admin' ? 'Group Admin' : 'Member'}
-                            </span>
-                          )}
+                          <CardActionMenu
+                            label={`Actions for ${grp.name}`}
+                            items={groupMenuItems}
+                          />
                         </div>
+
+                        <p className="mt-3 line-clamp-3 text-base leading-relaxed text-slate-700 dark:text-slate-300">
+                          {grp.description}
+                        </p>
                       </div>
-                      <p className="mt-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                        {grp.description}
-                      </p>
-                    </div>
+
+                      <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                        {!myMembership && grp.visibility !== 'invite_only' ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleJoinOrRequest(grp)}
+                            className="min-h-[36px] rounded-xl bg-krmu-navy px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
+                          >
+                            {grp.visibility === 'public' ? 'Join' : 'Request Join'}
+                          </button>
+                        ) : myMembership?.status === 'invited' ? (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleRespondInvite(grp.id, true)}
+                              className="min-h-[36px] rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white"
+                            >
+                              Accept
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleRespondInvite(grp.id, false)}
+                              className="text-xs font-medium text-slate-600 hover:underline dark:text-slate-300"
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        ) : myMembership?.status === 'pending' ? (
+                          <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                            Pending approval
+                          </span>
+                        ) : myMembership?.status === 'active' ? (
+                          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                            {myMembership.role === 'admin' ? 'Group Admin' : 'Joined'}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                            Invite-only
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setSelectedGroupId(grp.id)}
+                          className="text-xs font-semibold text-slate-600 hover:text-krmu-navy dark:text-slate-300 dark:hover:text-krmu-gold"
+                        >
+                          Details &amp; rules
+                        </button>
+                      </div>
+                    </article>
                   );
                 })}
               </div>
-            </div>
-
-            {/* Selected Group Drawer */}
-            <aside className="lg:col-span-5">
-              {selectedGroup ? (
-                (() => {
-                  const groupMemberships = snapshot.memberships.filter(
-                    (m) => m.groupId === selectedGroup.id,
-                  );
-                  const activeMembers = groupMemberships.filter(
-                    (m) => m.status === 'active',
-                  );
-                  const pendingRequests = groupMemberships.filter(
-                    (m) => m.status === 'pending',
-                  );
-                  const myMembership = groupMemberships.find(
-                    (m) => m.userId === signedInUser?.uid,
-                  );
-                  const isGroupAdmin =
-                    myMembership?.role === 'admin' && myMembership?.status === 'active';
-
-                  const invitableProfiles = snapshot.profiles.filter(
-                    (p) =>
-                      !p.isDemo &&
-                      !groupMemberships.some((m) => m.userId === p.uid),
-                  );
-
-                  return (
-                    <section className="sticky top-4 space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h4 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                            {selectedGroup.name}
-                          </h4>
-                          <p className="text-[11px] text-slate-500">
-                            Created by {selectedGroup.creatorName} ·{' '}
-                            <span className="capitalize">
-                              {selectedGroup.visibility.replace('_', '-')}
-                            </span>
-                          </p>
-                        </div>
-                        {myMembership && myMembership.role !== 'admin' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void leaveCommunityGroup({ membership: myMembership }).then(
-                                refreshCommunity,
-                              )
-                            }
-                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-300"
-                          >
-                            Leave
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950">
-                        <p className="font-semibold text-slate-800 dark:text-slate-100">
-                          Group Rules
-                        </p>
-                        <p className="mt-1 whitespace-pre-line leading-relaxed text-slate-600 dark:text-slate-300">
-                          {selectedGroup.rulesText}
-                        </p>
-                      </div>
-
-                      <div>
-                        <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                          Active Members &amp; Admins ({activeMembers.length})
-                        </p>
-                        <ul className="mt-2 max-h-48 space-y-1.5 overflow-y-auto text-xs">
-                          {activeMembers.map((m) => (
-                            <li
-                              key={m.id}
-                              className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-950"
-                            >
-                              <span className="font-medium text-slate-800 dark:text-slate-200">
-                                {m.userName}
-                              </span>
-                              <span className="text-[11px] capitalize text-slate-500">
-                                {m.role}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      {/* Group Admin Controls: Pending Requests & Invites */}
-                      {isGroupAdmin && (
-                        <div className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-                          <div>
-                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                              Pending Requests ({pendingRequests.length})
-                            </p>
-                            {pendingRequests.length === 0 ? (
-                              <p className="mt-1 text-[11px] text-slate-500">
-                                No pending join requests.
-                              </p>
-                            ) : (
-                              <ul className="mt-2 space-y-1.5 text-xs">
-                                {pendingRequests.map((req) => (
-                                  <li
-                                    key={req.id}
-                                    className="flex items-center justify-between rounded-lg border border-slate-200 p-2 dark:border-slate-700"
-                                  >
-                                    <span>{req.userName}</span>
-                                    <div className="flex gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void approveOrDeclineGroupRequest({
-                                            membership: req,
-                                            approve: true,
-                                          }).then(refreshCommunity)
-                                        }
-                                        className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white"
-                                      >
-                                        Approve
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void approveOrDeclineGroupRequest({
-                                            membership: req,
-                                            approve: false,
-                                          }).then(refreshCommunity)
-                                        }
-                                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                                      >
-                                        Decline
-                                      </button>
-                                    </div>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
-                              Invite Verified Member
-                            </label>
-                            <div className="mt-1.5 flex gap-2">
-                              <select
-                                value={inviteTargetUid}
-                                onChange={(e) => setInviteTargetUid(e.target.value)}
-                                className="flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                              >
-                                <option value="">Select member...</option>
-                                {invitableProfiles.map((p) => (
-                                  <option key={p.uid} value={p.uid}>
-                                    {p.realName} ({p.accountType})
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                disabled={!inviteTargetUid}
-                                onClick={() => void handleInviteToGroup(selectedGroup)}
-                                className="rounded-xl bg-krmu-navy px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 dark:bg-krmu-gold dark:text-slate-950"
-                              >
-                                Invite
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </section>
-                  );
-                })()
-              ) : (
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-                  Select a group &ldquo;Details &amp; Rules&rdquo; button to inspect admins, member lists, rules, and invite/approval controls.
-                </div>
-              )}
-            </aside>
+            )}
           </div>
         )}
 
@@ -3405,7 +3443,7 @@ export function CampusCommunityView({
                     Edit My Profile
                   </h3>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Roll number: <span className="font-mono font-semibold">{myProfile.rollNumber}</span> · Account type:{' '}
+                  Roll or admission number: <span className="font-mono font-semibold">{myProfile.rollNumber}</span> · Account type:{' '}
                   <span className="capitalize font-semibold">{myProfile.accountType}</span>
                 </p>
 
@@ -3804,9 +3842,12 @@ export function CampusCommunityView({
         {/* =================================================================
             TAB 4: MODERATION QUEUE & LOG (Moderators & Admin only)
            ================================================================= */}
-        {activeSubScreen === null && activeTab === 'moderation' && canSeeModerationTab && snapshot && (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
+        {activeSubScreen === null && activeTab === 'moderation' && canSeeModerationTab && (
+          isInitialLoading || !snapshot ? (
+            <FeedSkeletonList />
+          ) : (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 text-rose-700 dark:text-rose-400" />
                 <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -3815,7 +3856,7 @@ export function CampusCommunityView({
               </div>
 
               {snapshot.reports.length === 0 ? (
-                <p className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                <p className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
                   No reports filed yet.
                 </p>
               ) : (
@@ -3912,7 +3953,7 @@ export function CampusCommunityView({
             </section>
 
             {/* Immutable Moderation Log */}
-            <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
+            <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 text-amber-600" />
                 <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -3944,10 +3985,79 @@ export function CampusCommunityView({
               )}
             </section>
           </div>
+          )
         )}
       </div>
 
       {/* Modals */}
+      <PostComposerModal
+        open={composerOpen}
+        onClose={() => setComposerOpen(false)}
+        onSubmit={(e) => void handleCreatePost(e)}
+        postType={postType}
+        setPostType={setPostType}
+        postTopic={postTopic}
+        setPostTopic={setPostTopic}
+        postScope={postScope}
+        setPostScope={setPostScope}
+        postGroupId={postGroupId}
+        setPostGroupId={setPostGroupId}
+        postTitle={postTitle}
+        setPostTitle={setPostTitle}
+        postBody={postBody}
+        setPostBody={setPostBody}
+        postLinkUrl={postLinkUrl}
+        setPostLinkUrl={setPostLinkUrl}
+        teammateKind={teammateKind}
+        setTeammateKind={setTeammateKind}
+        rolesNeeded={rolesNeeded}
+        setRolesNeeded={setRolesNeeded}
+        achievementCategory={achievementCategory}
+        setAchievementCategory={setAchievementCategory}
+        topicsList={topicsList}
+        joinedGroups={myJoinedGroups}
+        postingBusy={postingBusy}
+        error={statusError}
+      />
+
+      {guidelinesOpen && (
+        <CommunityGuidelinesModal onClose={() => setGuidelinesOpen(false)} />
+      )}
+
+      {selectedGroup && snapshot && signedInUser && (
+        <GroupDetailModal
+          group={selectedGroup}
+          memberships={snapshot.memberships}
+          profiles={snapshot.profiles}
+          viewerUid={signedInUser.uid}
+          inviteTargetUid={inviteTargetUid}
+          setInviteTargetUid={setInviteTargetUid}
+          onClose={() => setSelectedGroupId(null)}
+          onLeave={(membership) =>
+            void leaveCommunityGroup({ membership }).then(refreshCommunity)
+          }
+          onApproveDecline={(membership, approve) =>
+            void approveOrDeclineGroupRequest({ membership, approve }).then(
+              refreshCommunity,
+            )
+          }
+          onInvite={(grp) => void handleInviteToGroup(grp)}
+          onJoinOrRequest={(grp) => void handleJoinOrRequest(grp)}
+          onRespondInvite={(groupId, accept) =>
+            void handleRespondInvite(groupId, accept)
+          }
+        />
+      )}
+
+      {blockConfirmTarget && (
+        <ConfirmBlockModal
+          targetName={blockConfirmTarget.name}
+          busy={blockingBusy}
+          onCancel={() => setBlockConfirmTarget(null)}
+          onConfirm={() => void handleConfirmBlockUser()}
+        />
+      )}
+
       {viewingProfile && signedInUser && (
         <ProfileDetailModal
           profile={viewingProfile}
@@ -3961,7 +4071,7 @@ export function CampusCommunityView({
             void handleToggleMute(viewingProfile.uid, viewingProfile.realName)
           }
           onBlock={() =>
-            void handleBlockUser(viewingProfile.uid, viewingProfile.realName)
+            requestBlockUser(viewingProfile.uid, viewingProfile.realName)
           }
           onReport={() => {
             const p = viewingProfile;

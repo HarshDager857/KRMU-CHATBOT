@@ -503,4 +503,10 @@ Q: Law ke liye eligibility kya hai?
 A: BA LLB aur BBA LLB ke liye Class 12 kisi bhi stream se kam se kam 50 percent ke saath, aur CLAT, CUET UG ya KREE score chahiye.
 Q: Kya main phone par baat kar sakta hoon?
 A: Haan, is app mein Get a call from Kavya option se voice assistant aapko call kar sakti hai.
+
+SECTION 24: PLATFORM APP GUIDE (VERIFIED STUDENTS ONLY)
+Q: What can verified admitted students do inside Student Dashboard?
+A: Once your Roll or admission number is verified, Student Dashboard gives admitted students sample/demo previews of attendance tracking (with 75% rule alerts), class timetables, enrolled courses and course-change options, exam results, fee status, notices, and student service tickets alongside embedded Kavya onboarding help. For official academic records, always use KRMU ERP and LMS.
+Q: What is Campus Community and how does it work for verified students?
+A: Campus Community is a verified 18+ peer space for admitted KRMU students, moderators, faculty, and clubs. It supports topic discussions, groups, teammate discovery, and faculty-verified achievements using text and safe HTTPS links only, with privacy-by-default ("Only me") profile sections and Report, Block, and Mute controls.
 `;

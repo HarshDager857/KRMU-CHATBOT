@@ -19,8 +19,8 @@ import {
   GraduationCap,
   HelpCircle,
   Info,
+  KeyRound,
   Laptop,
-  LayoutDashboard,
   MailCheck,
   MessageSquarePlus,
   Phone,
@@ -32,6 +32,7 @@ import {
   Sun,
   ThumbsDown,
   ThumbsUp,
+  Unlock,
   Volume2,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -88,7 +89,9 @@ interface MessageBubbleProps {
   onOpenFirstDayGuide?: () => void;
   onOpenCampusGuide?: () => void;
   showResendRollNumberChip?: boolean;
-  onOpenStudentDashboardFromCard?: () => void;
+  isPortalUnlocked?: boolean;
+  onVerifyRollNumberFromCard?: (code: string) => Promise<void>;
+  onOpenUnlockModalFromCard?: () => void;
   onResendRollNumberFromCard?: () => Promise<void>;
   resendCardBusy?: boolean;
   resendCardCooldownSeconds?: number;
@@ -153,7 +156,9 @@ export function MessageBubble({
   onOpenFirstDayGuide,
   onOpenCampusGuide,
   showResendRollNumberChip = false,
-  onOpenStudentDashboardFromCard,
+  isPortalUnlocked = false,
+  onVerifyRollNumberFromCard,
+  onOpenUnlockModalFromCard,
   onResendRollNumberFromCard,
   resendCardBusy = false,
   resendCardCooldownSeconds = 0,
@@ -167,6 +172,10 @@ export function MessageBubble({
   const [showEscalationForm, setShowEscalationForm] = useState(false);
   const [pickedSubjects, setPickedSubjects] = useState<string[]>([]);
   const [selectedCounsellorOption, setSelectedCounsellorOption] = useState<string>('');
+  const [cardRollInput, setCardRollInput] = useState('');
+  const [cardVerifyBusy, setCardVerifyBusy] = useState(false);
+  const [cardVerifyError, setCardVerifyError] = useState<string | null>(null);
+  const [cardVerifySuccess, setCardVerifySuccess] = useState(false);
 
   const browseTopicsRef = useRef<HTMLDivElement | null>(null);
   const moreOptionsRef = useRef<HTMLDivElement | null>(null);
@@ -731,8 +740,8 @@ export function MessageBubble({
               ? message.followUps
               : uiCopy.welcomeChips;
           const allChips =
-            showResendRollNumberChip && !base.includes('Resend my roll number')
-              ? [...base, 'Resend my roll number']
+            showResendRollNumberChip && !base.includes('Resend roll or admission number')
+              ? [...base, 'Resend roll or admission number']
               : base;
           const starterChips = allChips.slice(0, 3);
           const extraChips = allChips.slice(3);
@@ -1077,53 +1086,136 @@ export function MessageBubble({
         {/* Enrollment Follow-up Card after Course Selection & Demo Fee */}
         {!message.isStreaming && !message.isError && message.enrollmentFollowUpCard && (
           <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50/85 p-4 text-xs text-emerald-950 shadow-2xs dark:border-emerald-800/60 dark:bg-emerald-950/35 dark:text-emerald-100 space-y-3">
-            <div className="flex items-start gap-2.5">
-              <MailCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <div className="space-y-0.5">
-                <p className="font-display text-sm font-bold">
-                  Your roll number has been emailed to {message.enrollmentFollowUpCard.maskedEmail}
-                </p>
-                <p className="text-[11px] opacity-90">
-                  Selected course: <strong>{message.enrollmentFollowUpCard.programmeName}</strong>
-                </p>
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <MailCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <div className="space-y-0.5">
+                  <p className="font-display text-sm font-bold">
+                    Your roll or admission number has been sent to{' '}
+                    {message.enrollmentFollowUpCard.maskedEmail}. Enter it to unlock student services.
+                  </p>
+                  <p className="text-[11px] opacity-90">
+                    Selected course: <strong>{message.enrollmentFollowUpCard.programmeName}</strong>
+                  </p>
+                </div>
               </div>
+              <span className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200">
+                Demo fee. No real payment.
+              </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {onOpenStudentDashboardFromCard && (
-                <button
-                  type="button"
-                  onClick={onOpenStudentDashboardFromCard}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-krmu-navy px-3.5 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
-                >
-                  <LayoutDashboard className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Open Student Dashboard</span>
-                </button>
-              )}
-              {onResendRollNumberFromCard && (
-                <button
-                  type="button"
-                  disabled={resendCardBusy || resendCardCooldownSeconds > 0}
-                  onClick={() => void onResendRollNumberFromCard()}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/70 disabled:opacity-55 dark:border-emerald-700/70 dark:bg-slate-900 dark:text-emerald-200"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${resendCardBusy ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {resendCardBusy
-                      ? 'Sending...'
-                      : resendCardCooldownSeconds > 0
-                        ? `Resend code (${resendCardCooldownSeconds}s)`
-                        : 'Resend code'}
-                  </span>
-                </button>
-              )}
-            </div>
+            {isPortalUnlocked || cardVerifySuccess ? (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-white/80 px-3 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-700/60 dark:bg-slate-900/70 dark:text-emerald-200">
+                <Unlock className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>Unlocked · Student services for admitted students are now available.</span>
+              </div>
+            ) : (
+              <>
+                {onVerifyRollNumberFromCard && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = cardRollInput.replace(/\D/g, '').trim();
+                      if (!/^\d{6,12}$/.test(clean) || cardVerifyBusy) {
+                        setCardVerifyError(
+                          'Enter the numeric roll or admission number sent to your email (digits only).',
+                        );
+                        return;
+                      }
+                      setCardVerifyBusy(true);
+                      setCardVerifyError(null);
+                      void onVerifyRollNumberFromCard(clean)
+                        .then(() => {
+                          setCardVerifySuccess(true);
+                          setCardRollInput('');
+                        })
+                        .catch((err: unknown) => {
+                          setCardVerifyError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Could not verify this roll or admission number.',
+                          );
+                        })
+                        .finally(() => setCardVerifyBusy(false));
+                    }}
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    <label htmlFor={`card-roll-input-${message.id}`} className="sr-only">
+                      Roll or admission number
+                    </label>
+                    <div className="relative flex min-w-[190px] flex-1 items-center">
+                      <KeyRound
+                        className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id={`card-roll-input-${message.id}`}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={12}
+                        value={cardRollInput}
+                        onChange={(e) => {
+                          setCardRollInput(e.target.value.replace(/\D/g, ''));
+                          if (cardVerifyError) setCardVerifyError(null);
+                        }}
+                        placeholder="Enter roll or admission number"
+                        className="min-h-[42px] w-full rounded-xl border border-emerald-300 bg-white pl-8 pr-3 font-mono text-sm font-semibold text-slate-900 placeholder:font-sans placeholder:text-xs placeholder:font-normal placeholder:text-slate-400 focus:border-krmu-navy focus:outline-none dark:border-emerald-700/70 dark:bg-slate-900 dark:text-white dark:focus:border-krmu-gold"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={cardVerifyBusy || cardRollInput.replace(/\D/g, '').length < 6}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-krmu-navy px-4 py-2 text-xs font-semibold text-white hover:bg-krmu-navy-light disabled:opacity-50 dark:bg-krmu-gold dark:text-slate-950"
+                    >
+                      <span>{cardVerifyBusy ? 'Verifying...' : 'Verify'}</span>
+                    </button>
+                  </form>
+                )}
+
+                {cardVerifyError && (
+                  <p role="alert" className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    {cardVerifyError}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {onResendRollNumberFromCard && (
+                    <button
+                      type="button"
+                      disabled={resendCardBusy || resendCardCooldownSeconds > 0}
+                      onClick={() => void onResendRollNumberFromCard()}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/70 disabled:opacity-55 dark:border-emerald-700/70 dark:bg-slate-900 dark:text-emerald-200"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${resendCardBusy ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {resendCardBusy
+                          ? 'Sending...'
+                          : resendCardCooldownSeconds > 0
+                            ? `Resend code (${resendCardCooldownSeconds}s)`
+                            : 'Resend code'}
+                      </span>
+                    </button>
+                  )}
+
+                  {onOpenUnlockModalFromCard && (
+                    <button
+                      type="button"
+                      onClick={onOpenUnlockModalFromCard}
+                      className="text-[11px] font-medium text-emerald-900 underline underline-offset-2 hover:text-krmu-navy dark:text-emerald-200 dark:hover:text-krmu-gold"
+                    >
+                      I have my roll or admission number
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
 
             <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80">
-              Didn&apos;t get it? Check spam, or use Resend.
+              Didn&apos;t get it? Check spam, or use Resend code.
             </p>
             {resendCardStatusNote && (
               <p className="text-[11px] font-semibold text-krmu-navy dark:text-amber-200">
@@ -1154,8 +1246,8 @@ export function MessageBubble({
             if (handledByCounsellorControl) return null;
 
             const chips =
-              showResendRollNumberChip && !followUps.includes('Resend my roll number')
-                ? [...followUps, 'Resend my roll number']
+              showResendRollNumberChip && !followUps.includes('Resend roll or admission number')
+                ? [...followUps, 'Resend roll or admission number']
                 : followUps;
             if (chips.length === 0) return null;
 

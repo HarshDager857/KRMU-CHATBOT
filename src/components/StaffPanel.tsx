@@ -1248,7 +1248,7 @@ export function StaffPanel({
               <div className="flex items-center gap-2">
                 <GraduationCap className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-                  Student Roster Upload (CSV: roll number, name, programme, batch) ·{' '}
+                  Student Roster Upload (CSV: roll or admission number, name, programme, batch) ·{' '}
                   <span className="font-mono text-krmu-navy dark:text-krmu-gold">
                     {rosterLoading ? 'Loading...' : `${rosterEntries.length} records`}
                   </span>

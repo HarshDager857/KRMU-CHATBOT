@@ -19,6 +19,7 @@ import {
   GraduationCap,
   HelpCircle,
   IndianRupee,
+  KeyRound,
   Laptop,
   Layers,
   LayoutDashboard,
@@ -60,6 +61,8 @@ interface SidebarProps {
   webCallActive: boolean;
   bolnaCallEnabled: boolean;
   hasSelectedCourse: boolean;
+  isPortalUnlocked: boolean;
+  onOpenStudentLogin: () => void;
   journeyMode: JourneyMode;
   uiCopy: UiCopy;
   disabled?: boolean;
@@ -165,6 +168,8 @@ function SidebarContent({
   onCloseMobile,
   bolnaCallEnabled,
   hasSelectedCourse,
+  isPortalUnlocked,
+  onOpenStudentLogin,
   journeyMode,
   uiCopy,
   disabled,
@@ -267,23 +272,43 @@ function SidebarContent({
               <ChevronRight className="h-4 w-4 shrink-0 opacity-80" />
             </button>
 
-            <button
-              type="button"
-              title="View your student record, courses & requests"
-              onClick={() => {
-                onCloseMobile();
-                onOpenStudentDashboard();
-              }}
-              className="flex w-full min-h-[46px] items-center justify-between gap-2.5 rounded-xl bg-teal-600 px-3.5 py-2.5 text-left text-white transition-colors hover:bg-teal-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <LayoutDashboard className="h-4 w-4 shrink-0" />
-                <span className="font-display text-sm font-semibold leading-snug">
-                  Open Student Dashboard
+            {isPortalUnlocked ? (
+              <button
+                type="button"
+                title="View your student record, courses & requests"
+                onClick={() => {
+                  onCloseMobile();
+                  onOpenStudentDashboard();
+                }}
+                className="flex w-full min-h-[46px] items-center justify-between gap-2.5 rounded-xl bg-teal-600 px-3.5 py-2.5 text-left text-white transition-colors hover:bg-teal-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <LayoutDashboard className="h-4 w-4 shrink-0" />
+                  <span className="font-display text-sm font-semibold leading-snug">
+                    Open Student Dashboard
+                  </span>
                 </span>
-              </span>
-              <ChevronRight className="h-4 w-4 shrink-0 opacity-80" />
-            </button>
+                <ChevronRight className="h-4 w-4 shrink-0 opacity-80" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                title="Enter your roll or admission number to unlock student services"
+                onClick={() => {
+                  onCloseMobile();
+                  onOpenStudentLogin();
+                }}
+                className="flex w-full min-h-[46px] items-center justify-between gap-2.5 rounded-xl bg-teal-600 px-3.5 py-2.5 text-left text-white transition-colors hover:bg-teal-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500 dark:bg-teal-500 dark:text-slate-950 dark:hover:bg-teal-400"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <KeyRound className="h-4 w-4 shrink-0" />
+                  <span className="font-display text-sm font-semibold leading-snug">
+                    Enter your roll or admission number
+                  </span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 opacity-80" />
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-2">

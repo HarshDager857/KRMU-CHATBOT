@@ -18,7 +18,7 @@ import {
   ASSESSMENT_GUIDANCE_DISCLAIMER,
   QUICK_INDICATIVE_LABEL,
 } from '../assessment/questions';
-import { auth, googleProvider } from '../firebase';
+import { auth, formatFirebaseAuthError, googleProvider } from '../firebase';
 import type { ParentShareRecord } from '../types/platform';
 import { fetchParentShareLink } from '../utils/platformFirebase';
 
@@ -38,6 +38,7 @@ export function SharedParentReportView({
     () => !auth.currentUser,
   );
   const [signingIn, setSigningIn] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [record, setRecord] = useState<ParentShareRecord | null>(null);
 
@@ -79,10 +80,12 @@ export function SharedParentReportView({
 
   const handleSignInToView = async () => {
     setSigningIn(true);
+    setSignInError(null);
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch {
-      // User closed popup or sign-in cancelled
+    } catch (err) {
+      const info = formatFirebaseAuthError(err);
+      setSignInError(info.displayText);
     } finally {
       setSigningIn(false);
     }
@@ -130,6 +133,14 @@ export function SharedParentReportView({
             <p className="mx-auto max-w-md text-xs text-slate-600 dark:text-slate-300">
               Shared summaries require a signed-in Google account so student assessment data is never publicly readable.
             </p>
+            {signInError && (
+              <div
+                role="alert"
+                className="mx-auto max-w-md rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-left text-xs font-medium text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/50 dark:text-rose-200"
+              >
+                <span className="break-all">{signInError}</span>
+              </div>
+            )}
             <button
               type="button"
               disabled={signingIn}

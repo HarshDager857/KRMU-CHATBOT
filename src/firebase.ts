@@ -8,11 +8,11 @@ import {
 } from 'firebase/auth';
 import {
   doc,
-  getDocFromServer,
   getFirestore,
   initializeFirestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { fsGetDocFromServer } from './utils/firestoreWrapper';
 
 export const firebaseApp = initializeApp(firebaseConfig);
 export const auth = getAuth(firebaseApp);
@@ -125,7 +125,9 @@ export function handleFirestoreError(
 async function testConnection(): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await fsGetDocFromServer(doc(db, 'test', 'connection'), 'test/connection', {
+      suppressDevDeniedLog: true,
+    });
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');

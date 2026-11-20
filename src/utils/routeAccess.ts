@@ -68,7 +68,7 @@ export function extractRequestedGatedModule(input: {
 
 export interface DirectRouteResolution {
   requestedTarget: GatedModuleTarget | null;
-  resolvedView: PlatformView | null;
+  resolvedView: PlatformView | 'not_found' | null;
   shouldRedirectHome: boolean;
   shouldShowNotFound: boolean;
 }

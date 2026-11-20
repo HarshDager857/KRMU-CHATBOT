@@ -154,24 +154,12 @@ export function StudentLoginModal({
 
   if (!isOpen) return null;
 
-  const destinationModule: 'student_dashboard' | 'campus_community' =
-    targetModule === 'campus_community' ? 'campus_community' : 'student_dashboard';
-  const destinationLabel =
-    destinationModule === 'campus_community' ? 'Campus Community' : 'Student Dashboard';
-  const headerTitle =
-    targetModule === 'campus_community'
-      ? 'Unlock Campus Community'
-      : targetModule === 'student_dashboard'
-        ? 'Unlock Student Dashboard'
-        : 'Unlock Portal';
-
   const isVerifiedState = Boolean(
     justVerifiedRoll || (signedInUser && (status?.portalUnlocked || currentLink)),
   );
   const verifiedRollDisplay =
     justVerifiedRoll || status?.enrolledRollNumber || currentLink?.rollNumber || '';
   const isCodeIssuedState = Boolean(signedInUser && !isVerifiedState && status?.codeIssued);
-  const isNoCodeState = Boolean(signedInUser && !isVerifiedState && !status?.codeIssued);
 
   const isLockedOut = lockoutSeconds > 0 || Boolean(status?.isLockedOut && lockoutSeconds > 0);
   const resendsRemaining = status?.resendsRemainingThisHour ?? 3;
@@ -202,7 +190,7 @@ export function StudentLoginModal({
       const clip = await navigator.clipboard.readText();
       const digits = clip.replace(/\D/g, '').slice(0, 12);
       if (!digits) {
-        setErrorMsg('Clipboard does not contain a numeric roll number.');
+        setErrorMsg('Clipboard does not contain a numeric roll or admission number.');
         return;
       }
       setNumericCodeInput(digits);
@@ -217,7 +205,7 @@ export function StudentLoginModal({
 
     const digitsOnly = numericCodeInput.replace(/\D/g, '').trim();
     if (!/^\d{6,12}$/.test(digitsOnly)) {
-      setErrorMsg('Enter the numeric roll number sent to your email (digits only).');
+      setErrorMsg('Enter the numeric roll or admission number sent to your email (digits only).');
       return;
     }
 
@@ -259,7 +247,7 @@ export function StudentLoginModal({
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Could not verify this numeric roll number. Please try again.',
+          : 'Could not verify this roll or admission number. Please try again.',
       );
     } finally {
       setVerifyBusy(false);
@@ -300,7 +288,7 @@ export function StudentLoginModal({
       setLockoutSeconds(0);
       onStatusUpdated(result.status);
       setInfoMsg(
-        `A fresh roll number has been emailed to ${result.maskedEmail}. Check spam if you don't see it.`,
+        `A fresh roll or admission number has been emailed to ${result.maskedEmail}. Check spam if you don't see it.`,
       );
     } catch (err) {
       if (err instanceof PortalApiError) {
@@ -316,7 +304,7 @@ export function StudentLoginModal({
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Unable to resend your roll number right now.',
+          : 'Unable to resend your roll or admission number right now.',
       );
     } finally {
       setResendBusy(false);
@@ -346,12 +334,12 @@ export function StudentLoginModal({
                 id="unlock-portal-modal-title"
                 className="font-display text-base font-bold text-krmu-navy dark:text-white"
               >
-                {headerTitle}
+                {isVerifiedState ? 'Unlocked' : 'Roll or admission number'}
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300">
                 {isVerifiedState
-                  ? 'Your account is verified (Demo-grade verification) for Student Dashboard and Campus Community.'
-                  : 'Demo-grade verification required once per account to open Student Dashboard and Campus Community.'}
+                  ? 'Student services for admitted students are unlocked for your account.'
+                  : 'Verify your code to unlock student services for admitted students.'}
               </p>
             </div>
           </div>
@@ -359,7 +347,7 @@ export function StudentLoginModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close unlock popup"
+            aria-label="Close popup"
             className="inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
@@ -391,7 +379,7 @@ export function StudentLoginModal({
           {!signedInUser ? (
             <div className="space-y-4">
               <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Sign in with Google to unlock Student Dashboard and Campus Community.
+                Sign in with Google to verify your roll or admission number for student services for admitted students.
               </p>
 
               <button
@@ -406,7 +394,7 @@ export function StudentLoginModal({
             </div>
           ) : statusLoading && !status ? (
             <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-              Checking unlock status...
+              Checking verification status...
             </p>
           ) : isVerifiedState ? (
             /* State C: Verified */
@@ -414,12 +402,15 @@ export function StudentLoginModal({
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-100 space-y-1.5">
                 <p className="flex items-center gap-1.5 font-display text-sm font-bold">
                   <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>Portal verified and unlocked</span>
+                  <span>Unlocked</span>
                 </p>
                 <p>
-                  Roll number:{' '}
+                  Roll or admission number:{' '}
                   <strong className="font-mono">{verifiedRollDisplay}</strong>
                   {status?.selectedProgrammeName ? ` · ${status.selectedProgrammeName}` : ''}
+                </p>
+                <p className="text-[11px] opacity-90">
+                  Student services for admitted students are now available in the Platform Hub and menus.
                 </p>
               </div>
 
@@ -427,73 +418,54 @@ export function StudentLoginModal({
                 type="button"
                 onClick={() => {
                   onClose();
-                  onOpenModuleAfterUnlock(destinationModule);
+                  if (targetModule) {
+                    onOpenModuleAfterUnlock(targetModule);
+                  }
                 }}
                 className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-krmu-navy px-5 py-2.5 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
               >
                 <Unlock className="h-4 w-4" aria-hidden="true" />
-                <span>Open {destinationLabel}</span>
-              </button>
-            </div>
-          ) : isNoCodeState ? (
-            /* State A: No roll number issued yet */
-            <div className="space-y-4">
-              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Choose your course and complete the demo fee in Admission Helpdesk first. We
-                will email a numeric roll number to your Google account so you can unlock this
-                module.
-              </p>
-
-              <ol className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-700 dark:bg-slate-800/50">
-                <li className="flex items-center gap-2 font-medium text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>1 Signed in with Google (done)</span>
-                </li>
-                <li className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-100">
-                  <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-400 text-[10px] font-bold">
-                    2
-                  </span>
-                  <span>2 Choose your course and complete the demo fee</span>
-                </li>
-                <li className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                  <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-300 text-[10px] font-bold dark:border-slate-600">
-                    3
-                  </span>
-                  <span>3 Enter your roll number</span>
-                </li>
-              </ol>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onChooseCourse();
-                }}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-krmu-navy px-5 py-2.5 text-xs font-semibold text-white hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
-              >
-                <GraduationCap className="h-4 w-4" aria-hidden="true" />
-                <span>Choose your course</span>
+                <span>Done</span>
               </button>
             </div>
           ) : (
-            /* State B: Roll number has been issued */
+            /* Verification form (always visible for signed-in unverified users) */
             <div className="space-y-4">
-              <div className="rounded-xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950 dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-100 space-y-0.5">
-                <p className="flex items-center gap-1.5 font-semibold">
-                  <Mail className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
-                  <span>Code sent to {status?.maskedEmail}</span>
-                </p>
-                {status?.selectedProgrammeName && (
-                  <p className="text-[11px] opacity-90">
-                    Course: <strong>{status.selectedProgrammeName}</strong>
+              {isCodeIssuedState ? (
+                <div className="rounded-xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950 dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-100 space-y-0.5">
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    <Mail className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+                    <span>Code sent to {status?.maskedEmail}</span>
                   </p>
-                )}
-              </div>
+                  {status?.selectedProgrammeName && (
+                    <p className="text-[11px] opacity-90">
+                      Course: <strong>{status.selectedProgrammeName}</strong>
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-200 space-y-1.5">
+                  <p>
+                    Enter the numeric code emailed to you after course confirmation to unlock student services for admitted students.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onChooseCourse();
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-krmu-navy underline underline-offset-2 dark:text-krmu-gold"
+                  >
+                    <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Need a code? Choose your course &amp; demo fee first</span>
+                  </button>
+                </div>
+              )}
 
               {status?.isExpired && (
                 <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/45 dark:text-amber-100">
                   This code has expired. Tap <strong>Resend code</strong> below to receive a fresh
-                  roll number.
+                  roll or admission number.
                 </div>
               )}
 
@@ -514,7 +486,7 @@ export function StudentLoginModal({
                     className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
                     <KeyRound className="h-3.5 w-3.5 text-krmu-navy dark:text-krmu-gold" />
-                    <span>Enter your roll number</span>
+                    <span>Roll or admission number</span>
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -550,7 +522,7 @@ export function StudentLoginModal({
                   className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-krmu-navy px-5 py-2.5 text-xs font-semibold text-white hover:bg-krmu-navy-light disabled:opacity-50 dark:bg-krmu-gold dark:text-slate-950"
                 >
                   <Unlock className="h-4 w-4" aria-hidden="true" />
-                  <span>{verifyBusy ? 'Verifying...' : 'Verify and unlock'}</span>
+                  <span>{verifyBusy ? 'Verifying...' : 'Verify'}</span>
                 </button>
               </form>
 
@@ -576,16 +548,18 @@ export function StudentLoginModal({
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onChangeCourse();
-                  }}
-                  className="text-xs font-medium text-slate-600 underline-offset-2 hover:underline dark:text-slate-300"
-                >
-                  Change my course
-                </button>
+                {isCodeIssuedState && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onChangeCourse();
+                    }}
+                    className="text-xs font-medium text-slate-600 underline-offset-2 hover:underline dark:text-slate-300"
+                  >
+                    Change my course
+                  </button>
+                )}
               </div>
             </div>
           )}

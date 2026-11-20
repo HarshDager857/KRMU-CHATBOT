@@ -44,6 +44,7 @@ interface PlatformHubScreenProps {
   studentLink: StudentLinkDoc | null;
   enrollmentStatus: EnrollmentStatusSummary | null;
   hasPrivilegedAccess: boolean;
+  modulesVisible: boolean;
   uiCopy: UiCopy;
   isAdmin?: boolean;
   onOpenDemoScript?: () => void;
@@ -63,6 +64,7 @@ export function PlatformHubScreen({
   studentLink,
   enrollmentStatus,
   hasPrivilegedAccess,
+  modulesVisible,
   uiCopy,
   isAdmin = false,
   onOpenDemoScript,
@@ -76,12 +78,9 @@ export function PlatformHubScreen({
   const isPortalUnlocked = Boolean(
     signedInUser && (studentLink || enrollmentStatus?.portalUnlocked),
   );
-  const hasCourseAndFeeDone = Boolean(
-    signedInUser && (enrollmentStatus?.codeIssued || isPortalUnlocked),
-  );
   const unlockedRoll =
     studentLink?.rollNumber || enrollmentStatus?.enrolledRollNumber || '';
-  const modulesOpen = hasPrivilegedAccess || isPortalUnlocked;
+  const modulesOpen = modulesVisible;
 
   return (
     <div className="min-h-full bg-slate-50 px-3 py-5 sm:px-6 sm:py-10 dark:bg-slate-950">
@@ -104,7 +103,7 @@ export function PlatformHubScreen({
                   {hubCopy.title}
                 </h2>
                 <p className="max-w-2xl text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                  {hubCopy.subtitle}
+                  {modulesOpen ? hubCopy.subtitle : hubCopy.publicSubtitle}
                 </p>
               </div>
             </div>
@@ -145,73 +144,28 @@ export function PlatformHubScreen({
             </div>
           </div>
 
-          {/* Compact unlock status line */}
-          {!hasPrivilegedAccess && (
+          {/* Auth error alert for signed-out visitors (no unlock teaser or hidden module mentions) */}
+          {!signedInUser && authError && (
             <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
-              {!signedInUser ? (
-                <div className="space-y-2.5">
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Sign in with Google to unlock Student Dashboard and Campus Community.
-                  </p>
-                  {authError && (
-                    <div
-                      role="alert"
-                      className="flex items-start justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200"
-                    >
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span className="break-all">{authError}</span>
-                      </div>
-                      {onDismissAuthError && (
-                        <button
-                          type="button"
-                          onClick={onDismissAuthError}
-                          aria-label="Dismiss sign-in error"
-                          className="rounded p-0.5 text-rose-700 hover:bg-rose-100 dark:text-rose-200 dark:hover:bg-rose-900/60"
-                        >
-                          <X className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  )}
+              <div
+                role="alert"
+                className="flex items-start justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="break-all">{authError}</span>
                 </div>
-              ) : (
-                <ol className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-medium">
-                  <li className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>1 Signed in with Google (done)</span>
-                  </li>
-                  <li
-                    className={`inline-flex items-center gap-1.5 ${
-                      hasCourseAndFeeDone
-                        ? 'text-emerald-700 dark:text-emerald-300'
-                        : 'text-slate-700 dark:text-slate-200'
-                    }`}
+                {onDismissAuthError && (
+                  <button
+                    type="button"
+                    onClick={onDismissAuthError}
+                    aria-label="Dismiss sign-in error"
+                    className="rounded p-0.5 text-rose-700 hover:bg-rose-100 dark:text-rose-200 dark:hover:bg-rose-900/60"
                   >
-                    {hasCourseAndFeeDone && (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>
-                      2 Choose your course and complete the demo fee
-                      {hasCourseAndFeeDone ? ' (done)' : ''}
-                    </span>
-                  </li>
-                  <li
-                    className={`inline-flex items-center gap-1.5 ${
-                      isPortalUnlocked
-                        ? 'text-emerald-700 dark:text-emerald-300'
-                        : 'text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    {isPortalUnlocked && (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>
-                      3 Enter your roll number{isPortalUnlocked ? ' (done)' : ''}
-                    </span>
-                  </li>
-                </ol>
-              )}
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </section>
@@ -299,105 +253,94 @@ export function PlatformHubScreen({
               </div>
             </button>
 
-            {/* Module 3: Student Dashboard (Locked -> Unlocked with numeric code) */}
-            <button
-              type="button"
-              onClick={() => onOpenModule('student_dashboard')}
-              className={`group flex flex-col justify-between rounded-2xl border bg-white p-5 sm:p-6 text-left shadow-xs transition-all hover:border-amber-500/70 hover:shadow-md dark:bg-slate-900 dark:hover:border-amber-500/60 ${
-                highlightedModule === 'student_dashboard'
-                  ? 'border-krmu-gold ring-4 ring-krmu-gold/30 shadow-lg'
-                  : 'border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                    <LayoutDashboard className="h-5 w-5" aria-hidden="true" />
-                  </span>
-                  {modulesOpen ? (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:text-emerald-300">
-                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                      {hasPrivilegedAccess ? 'Admin Preview' : headerCopy.studentPrefix}
+            {/* Modules 3 & 4: Student Dashboard & Campus Community (ONLY rendered for verified students & privileged staff/mod/admin) */}
+            {modulesOpen && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenModule('student_dashboard')}
+                  className={`group flex flex-col justify-between rounded-2xl border bg-white p-5 sm:p-6 text-left shadow-xs transition-all hover:border-amber-500/70 hover:shadow-md dark:bg-slate-900 dark:hover:border-amber-500/60 ${
+                    highlightedModule === 'student_dashboard'
+                      ? 'border-krmu-gold ring-4 ring-krmu-gold/30 shadow-lg'
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                        <LayoutDashboard className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        {hasPrivilegedAccess ? 'Admin Preview' : headerCopy.studentPrefix}
+                      </span>
+                    </div>
+
+                    <div>
+                      <h3 className="font-display text-lg font-semibold text-krmu-navy dark:text-white">
+                        {hubCopy.modules.student_dashboard.name}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                        {hubCopy.modules.student_dashboard.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs font-semibold text-emerald-700 dark:border-slate-800 dark:text-emerald-300">
+                    <span>
+                      {hasPrivilegedAccess
+                        ? 'Open module (demo preview)'
+                        : isPortalUnlocked && unlockedRoll
+                          ? `${hubCopy.modules.student_dashboard.footerOpenPrefix} ${unlockedRoll}`
+                          : hubCopy.modules.student_dashboard.footerDefault}
                     </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
-                      <Lock className="h-3 w-3" aria-hidden="true" />
-                      {hubCopy.modules.student_dashboard.badge}
+                    <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenModule('campus_community')}
+                  className={`group flex flex-col justify-between rounded-2xl border bg-white p-5 sm:p-6 text-left shadow-xs transition-all hover:border-amber-500/70 hover:shadow-md dark:bg-slate-900 dark:hover:border-amber-500/60 ${
+                    highlightedModule === 'campus_community'
+                      ? 'border-krmu-gold ring-4 ring-krmu-gold/30 shadow-lg'
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                        <Users className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        {hasPrivilegedAccess ? 'Open' : headerCopy.studentPrefix}
+                      </span>
+                    </div>
+
+                    <div>
+                      <h3 className="font-display text-lg font-semibold text-krmu-navy dark:text-white">
+                        {hubCopy.modules.campus_community.name}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                        {hubCopy.modules.campus_community.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs font-semibold text-emerald-700 dark:border-slate-800 dark:text-emerald-300">
+                    <span>
+                      {hasPrivilegedAccess
+                        ? 'Open module'
+                        : isPortalUnlocked && unlockedRoll
+                          ? `${hubCopy.modules.campus_community.footerVerifiedPrefix} ${unlockedRoll} · ${hubCopy.modules.campus_community.footerVerifiedSuffix}`
+                          : hubCopy.modules.campus_community.footerDefault}
                     </span>
-                  )}
-                </div>
-
-                <div>
-                  <h3 className="font-display text-lg font-semibold text-krmu-navy dark:text-white">
-                    {hubCopy.modules.student_dashboard.name}
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                    {hubCopy.modules.student_dashboard.description}
-                  </p>
-                </div>
-              </div>
-
-              <div className={`mt-5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs font-semibold dark:border-slate-800 ${modulesOpen ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-300'}`}>
-                <span>
-                  {hasPrivilegedAccess
-                    ? 'Open module (demo preview)'
-                    : isPortalUnlocked && unlockedRoll
-                      ? `${hubCopy.modules.student_dashboard.footerOpenPrefix} ${unlockedRoll}`
-                      : hubCopy.modules.student_dashboard.footerDefault}
-                </span>
-                <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-              </div>
-            </button>
-
-            {/* Module 4: Campus Community (Locked -> Unlocked with numeric code) */}
-            <button
-              type="button"
-              onClick={() => onOpenModule('campus_community')}
-              className={`group flex flex-col justify-between rounded-2xl border bg-white p-5 sm:p-6 text-left shadow-xs transition-all hover:border-amber-500/70 hover:shadow-md dark:bg-slate-900 dark:hover:border-amber-500/60 ${
-                highlightedModule === 'campus_community'
-                  ? 'border-krmu-gold ring-4 ring-krmu-gold/30 shadow-lg'
-                  : 'border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                    <Users className="h-5 w-5" aria-hidden="true" />
-                  </span>
-                  {modulesOpen ? (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:border-emerald-700/70 dark:bg-emerald-950/60 dark:text-emerald-300">
-                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                      {hasPrivilegedAccess ? 'Open' : headerCopy.studentPrefix}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-amber-900 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
-                      <Lock className="h-3 w-3" aria-hidden="true" />
-                      {hubCopy.modules.campus_community.badge}
-                    </span>
-                  )}
-                </div>
-
-                <div>
-                  <h3 className="font-display text-lg font-semibold text-krmu-navy dark:text-white">
-                    {hubCopy.modules.campus_community.name}
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                    {hubCopy.modules.campus_community.description}
-                  </p>
-                </div>
-              </div>
-
-              <div className={`mt-5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs font-semibold dark:border-slate-800 ${modulesOpen ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-300'}`}>
-                <span>
-                  {hasPrivilegedAccess
-                    ? 'Open module'
-                    : isPortalUnlocked && unlockedRoll
-                      ? `${hubCopy.modules.campus_community.footerVerifiedPrefix} ${unlockedRoll} · ${hubCopy.modules.campus_community.footerVerifiedSuffix}`
-                      : hubCopy.modules.campus_community.footerDefault}
-                </span>
-                <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-1" aria-hidden="true" />
-              </div>
-            </button>
+                    <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+                  </div>
+                </button>
+              </>
+            )}
           </div>
         </section>
 
@@ -432,14 +375,16 @@ export function PlatformHubScreen({
                 <Scale className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{footerCopy.terms}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => onOpenTrustPage('community_guidelines')}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-medium text-slate-700 hover:border-krmu-navy/40 hover:text-krmu-navy dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{footerCopy.communityGuidelines}</span>
-              </button>
+              {modulesOpen && (
+                <button
+                  type="button"
+                  onClick={() => onOpenTrustPage('community_guidelines')}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-medium text-slate-700 hover:border-krmu-navy/40 hover:text-krmu-navy dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{footerCopy.communityGuidelines}</span>
+                </button>
+              )}
               <a
                 href={telHref}
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-medium text-slate-700 hover:border-krmu-navy/40 hover:text-krmu-navy dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"

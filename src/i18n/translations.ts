@@ -211,6 +211,7 @@ export interface UiCopy {
       previewBadge: string;
       title: string;
       subtitle: string;
+      publicSubtitle: string;
       signedInAs: string;
       roleSyncActive: string;
       guestHint: string;
@@ -265,6 +266,7 @@ export interface UiCopy {
       back: string;
       next: string;
       finish: string;
+      overviewPublicDescription: string;
       steps: Array<{
         moduleKey: 'overview' | 'helpdesk' | 'assessment' | 'student_dashboard' | 'campus_community';
         tag: string;
@@ -740,7 +742,7 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         hubTitleAttr: 'Go to KRMU Campus Platform Hub',
         campusLocationShort: 'K.R. Mangalam University · Sohna Road, Gurugram',
         platformHub: 'Platform Hub',
-        studentLogin: 'Unlock Portal',
+        studentLogin: 'Roll or Admission Number',
         studentPrefix: 'Unlocked',
         signIn: 'Sign in with Google',
         signInWithGoogle: 'Sign in with Google',
@@ -757,17 +759,19 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         previewBadge: 'Google Sign-In Only',
         title: 'KRMU Campus Platform',
         subtitle:
-          'Admission Helpdesk and Career-Fit Assessment are always open. Sign in with Google, pick your course and complete the simulated fee step in Admission Helpdesk to receive your numeric roll number via email and unlock Student Dashboard & Campus Community.',
+          'Admission Helpdesk, Career-Fit Assessment, Student Dashboard, and Campus Community for verified admitted students and staff.',
+        publicSubtitle:
+          'Admission Helpdesk (Kavya) and Career-Fit Assessment are open to prospective students, parents, and newly admitted students.',
         signedInAs: 'Signed in as',
         roleSyncActive: 'Google account active',
-        guestHint: 'Sign in with Google to unlock Student Dashboard and Campus Community.',
+        guestHint: 'Sign in with Google to save checklists, assessment progress, or verify a roll or admission number.',
         modulesAriaLabel: 'Campus platform modules',
         modules: {
           helpdesk: {
             name: 'Admission Helpdesk',
             badge: 'Always Open',
             description:
-              'Chat with Kavya in English, Hindi, or Hinglish, select your KRMU course, and complete the demo fee step (₹0 real charge) to receive your roll number via Gmail.',
+              'Chat with Kavya in English, Hindi, or Hinglish, select your KRMU course, and complete the demo fee step (₹0 real charge) to receive your roll or admission number via Gmail.',
             footer: 'Always open · Course selection & demo fee inside',
           },
           assessment: {
@@ -779,19 +783,19 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
           },
           student_dashboard: {
             name: 'Student Dashboard',
-            badge: 'Unlocks after course selection',
+            badge: 'Verified Admitted Students',
             description:
-              'Select a course and complete the demo fee step in Admission Helpdesk, then enter your emailed roll number to view & manage your course, attendance, timetable, fees & services.',
-            footerDefault: 'Tap to unlock',
-            footerOpenPrefix: 'Unlocked for roll',
+              'View & manage your course, attendance, timetable, fees & student services.',
+            footerDefault: 'Open Student Dashboard',
+            footerOpenPrefix: 'Unlocked for',
           },
           campus_community: {
             name: 'Campus Community',
-            badge: 'Unlocks after course selection',
+            badge: 'Verified Admitted Students',
             description:
-              'Verified 18+ peer space for groups, topics, teammate discovery, and achievements. Unlocks after course selection and roll number verification.',
-            footerDefault: 'Tap to unlock',
-            footerVerifiedPrefix: 'Unlocked roll',
+              'Verified 18+ peer space for groups, topics, teammate discovery, and achievements.',
+            footerDefault: 'Open Campus Community',
+            footerVerifiedPrefix: 'Unlocked',
             footerVerifiedSuffix: 'Community active',
           },
         },
@@ -816,6 +820,8 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         back: 'Back',
         next: 'Next',
         finish: 'Finish tour',
+        overviewPublicDescription:
+          'Explore Kavya, K.R. Mangalam University’s AI Admission & Onboarding Helpdesk, and the Career-Fit Assessment. Switch language (EN / हिं) or theme anytime from the top bar, and review About, Privacy, and Terms in the footer.',
         steps: [
           {
             moduleKey: 'overview',
@@ -966,7 +972,7 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         rulesSummary: '18+ verified students · Text & links only · No DMs · No relationship status',
         title: 'Campus Community',
         lockedSubtitle:
-          'Available exclusively to verified students (signed in with Google and linked to a roster roll number).',
+          'Available exclusively to verified students (signed in with Google and linked to a verified roll or admission number).',
         safetyRulesHeading: 'Pilot Safety Rules',
         safetyRules: [
           '18+ verified students only',
@@ -979,7 +985,7 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
           'Every profile section defaults to "Only me"',
           'Report, Block, and Mute on every post, comment & profile',
         ],
-        verifyCta: 'Verify Roll Number & Sign In with Google',
+        verifyCta: 'Verify Roll or Admission Number & Sign In with Google',
         joinHeading: 'Join Campus Community (18+ & Guidelines)',
         guidelinesHeading: 'KRMU Campus Community Guidelines (Pilot Draft)',
         guidelinesMeta: '18+ Only · Text & Links',
@@ -990,13 +996,12 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
           'I agree to follow the KRMU Campus Community Guidelines (respect, no harassment/hate/bullying/explicit content/spam/private info sharing, text & links only) and understand the consequences of violations.',
         acceptAndEnter: 'Accept & Enter Community',
         creatingProfile: 'Creating profile...',
-        demoContentLabel: 'Demo content active:',
-        demoContentDesc:
-          'Seeded sample profiles, groups, and posts are clearly marked Demo until real verified students join.',
+        demoContentLabel: 'Demo content.',
+        demoContentDesc: 'Sample posts are marked Demo until real students join.',
         refresh: 'Refresh',
         tabs: {
-          feed: 'Feed & Topics',
-          people: 'People & Clubs',
+          feed: 'Feed',
+          people: 'People and Clubs',
           groups: 'Groups',
           notifications: 'Notifications',
           profile: 'My Profile & Privacy',
@@ -1349,7 +1354,7 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         hubTitleAttr: 'KRMU कैंपस प्लेटफ़ॉर्म हब पर जाएं',
         campusLocationShort: 'के.आर. मंगलम विश्वविद्यालय · सोहना रोड, गुरुग्राम',
         platformHub: 'प्लेटफ़ॉर्म हब',
-        studentLogin: 'पोर्टल अनलॉक करें',
+        studentLogin: 'रोल या प्रवेश संख्या',
         studentPrefix: 'अनलॉक',
         signIn: 'Google से साइन इन',
         signInWithGoogle: 'Google से साइन इन करें',
@@ -1366,17 +1371,19 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         previewBadge: 'केवल Google लॉगिन',
         title: 'KRMU कैंपस प्लेटफ़ॉर्म',
         subtitle:
-          'प्रवेश हेल्पडेस्क और करियर-फ़िट मूल्यांकन हमेशा खुले हैं। Google से साइन इन करें, प्रवेश हेल्पडेस्क में अपना कोर्स चुनें और डेमो फीस प्रक्रिया पूरी करें ताकि आपके ईमेल पर न्यूमेरिक रोल नंबर आए और छात्र डैशबोर्ड व कम्युनिटी अनलॉक हो सकें।',
+          'प्रवेश हेल्पडेस्क, करियर-फ़िट मूल्यांकन, और सत्यापित छात्रों व स्टाफ के लिए छात्र डैशबोर्ड व कैंपस कम्युनिटी।',
+        publicSubtitle:
+          'प्रवेश हेल्पडेस्क (काव्या) और करियर-फ़िट मूल्यांकन भावी छात्रों, अभिभावकों और नव-प्रवेशित छात्रों के लिए खुले हैं।',
         signedInAs: 'साइन इन:',
         roleSyncActive: 'Google खाता सक्रिय',
-        guestHint: 'छात्र डैशबोर्ड और कैंपस कम्युनिटी अनलॉक करने के लिए Google से साइन इन करें।',
+        guestHint: 'अपनी चेकलिस्ट, मूल्यांकन प्रगति सहेजने या रोल या प्रवेश संख्या सत्यापित करने के लिए Google से साइन इन करें।',
         modulesAriaLabel: 'कैंपस प्लेटफ़ॉर्म मॉड्यूल',
         modules: {
           helpdesk: {
             name: 'प्रवेश हेल्पडेस्क',
             badge: 'हमेशा खुला',
             description:
-              'काव्या के साथ हिंदी, अंग्रेजी या हिंग्लिश में बात करें, अपना KRMU कोर्स चुनें और डेमो फीस प्रक्रिया (₹0 वास्तविक शुल्क) पूरी करके Gmail पर अपना न्यूमेरिक रोल नंबर प्राप्त करें।',
+              'काव्या के साथ हिंदी, अंग्रेजी या हिंग्लिश में बात करें, अपना KRMU कोर्स चुनें और डेमो फीस प्रक्रिया (₹0 वास्तविक शुल्क) पूरी करके Gmail पर अपना रोल या प्रवेश संख्या प्राप्त करें।',
             footer: 'हमेशा खुला · कोर्स चयन और डेमो फीस प्रक्रिया अंदर उपलब्ध',
           },
           assessment: {
@@ -1388,19 +1395,19 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
           },
           student_dashboard: {
             name: 'छात्र डैशबोर्ड',
-            badge: 'कोर्स चयन के बाद अनलॉक',
+            badge: 'सत्यापित प्रवेशित छात्र',
             description:
-              'प्रवेश हेल्पडेस्क में कोर्स चयन और डेमो फीस पूरी करने के बाद अनलॉक होता है। ईमेल पर मिला न्यूमेरिक रोल नंबर दर्ज करके अपना कोर्स बदलें, उपस्थिति, समय-सारणी और फीस देखें।',
-            footerDefault: 'अनलॉक करने के लिए टैप करें',
-            footerOpenPrefix: 'अनलॉक रोल नंबर:',
+              'अपना कोर्स, उपस्थिति, समय-सारणी, फीस और छात्र सेवाएं देखें व प्रबंधित करें।',
+            footerDefault: 'छात्र डैशबोर्ड खोलें',
+            footerOpenPrefix: 'अनलॉक संख्या:',
           },
           campus_community: {
             name: 'कैंपस कम्युनिटी',
-            badge: 'कोर्स चयन के बाद अनलॉक',
+            badge: 'सत्यापित प्रवेशित छात्र',
             description:
-              'डेमो फीस नामांकन के बाद ईमेल पर मिले न्यूमेरिक रोल नंबर से अनलॉक होता है। समूहों, चर्चाओं और टीममेट खोज के लिए सत्यापित 18+ छात्र समुदाय।',
-            footerDefault: 'अनलॉक करने के लिए टैप करें',
-            footerVerifiedPrefix: 'अनलॉक रोल',
+              'समूहों, चर्चाओं और टीममेट खोज के लिए सत्यापित 18+ छात्र समुदाय।',
+            footerDefault: 'कैंपस कम्युनिटी खोलें',
+            footerVerifiedPrefix: 'अनलॉक',
             footerVerifiedSuffix: 'कम्युनिटी सक्रिय',
           },
         },
@@ -1425,6 +1432,8 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         back: 'पिछला',
         next: 'अगला',
         finish: 'टूर समाप्त करें',
+        overviewPublicDescription:
+          'के.आर. मंगलम विश्वविद्यालय की AI प्रवेश व ऑनबोर्डिंग सहायक काव्या और करियर-फ़िट मूल्यांकन देखें। शीर्ष बार से कभी भी भाषा (EN / हिं) या थीम बदलें, और फ़ुटर में परिचय, गोपनीयता और नियम पढ़ें।',
         steps: [
           {
             moduleKey: 'overview',
@@ -1575,7 +1584,7 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         rulesSummary: 'केवल 18+ सत्यापित छात्र · केवल टेक्स्ट व लिंक · कोई DM नहीं · कोई रिलेशनशिप फ़ील्ड नहीं',
         title: 'कैंपस कम्युनिटी',
         lockedSubtitle:
-          'केवल सत्यापित छात्रों (Google से साइन इन और रोस्टर रोल नंबर से लिंक) के लिए उपलब्ध।',
+          'केवल सत्यापित छात्रों (Google से साइन इन और सत्यापित रोल या प्रवेश संख्या से लिंक) के लिए उपलब्ध।',
         safetyRulesHeading: 'पायलट सुरक्षा नियम',
         safetyRules: [
           'केवल 18+ सत्यापित छात्र',
@@ -1588,7 +1597,7 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
           'प्रत्येक प्रोफ़ाइल अनुभाग डिफ़ॉल्ट रूप से "केवल मैं" पर सेट होता है',
           'हर पोस्ट, टिप्पणी और प्रोफ़ाइल पर रिपोर्ट, ब्लॉक और म्यूट विकल्प',
         ],
-        verifyCta: 'रोल नंबर सत्यापित करें और Google से साइन इन करें',
+        verifyCta: 'रोल या प्रवेश संख्या सत्यापित करें और Google से साइन इन करें',
         joinHeading: 'कैंपस कम्युनिटी से जुड़ें (18+ और दिशानिर्देश)',
         guidelinesHeading: 'KRMU कैंपस कम्युनिटी दिशानिर्देश (पायलट प्रारूप)',
         guidelinesMeta: 'केवल 18+ · टेक्स्ट व लिंक',
@@ -1599,12 +1608,11 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
           'मैं KRMU कैंपस कम्युनिटी दिशानिर्देशों (सम्मान, उत्पीड़न/नफ़रत/रैगिंग/स्पैम/निजी जानकारी साझा करने पर रोक, केवल टेक्स्ट व लिंक) का पालन करने और उल्लंघन के परिणामों से सहमत हूँ।',
         acceptAndEnter: 'सहमत हूँ और कम्युनिटी में प्रवेश करें',
         creatingProfile: 'प्रोफ़ाइल बनाई जा रही है...',
-        demoContentLabel: 'डेमो सामग्री सक्रिय:',
-        demoContentDesc:
-          'वास्तविक सत्यापित छात्रों के जुड़ने तक नमूना प्रोफ़ाइल, समूह और पोस्ट स्पष्ट रूप से Demo के रूप में चिह्नित हैं।',
+        demoContentLabel: 'डेमो सामग्री।',
+        demoContentDesc: 'वास्तविक छात्रों के जुड़ने तक नमूना पोस्ट Demo के रूप में चिह्नित हैं।',
         refresh: 'रिफ़्रेश करें',
         tabs: {
-          feed: 'फ़ीड और विषय',
+          feed: 'फ़ीड',
           people: 'लोग और क्लब',
           groups: 'समूह (Groups)',
           notifications: 'सूचनाएं',
