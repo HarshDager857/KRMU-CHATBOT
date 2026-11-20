@@ -1237,59 +1237,16 @@ export default function App() {
         // Silently ignore if rules prevent read
       });
 
-    fetchStaffDailyStatsFromFirestore(14)
-      .then((days) => {
+    Promise.all([
+      fetchStaffDailyStatsFromFirestore(14).catch(() => []),
+      fetchStaffAnalyticsSummary().catch(() => null),
+    ])
+      .then(([days, counts]) => {
         setStaffDailyStats(days);
-      })
-      .catch(() => {
-        // Silently ignore
-      });
-
-    let idToken = '';
-    try {
-      idToken = await fbUser.getIdToken();
-    } catch {
-      idToken = '';
-    }
-
-    if (idToken) {
-      fetch('/api/unanswered-questions', {
-        headers: { Authorization: `Bearer ${idToken}` },
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data && Array.isArray(data.questions)) {
-            setUnansweredQuestions((prev) =>
-              mergeUnansweredQuestions(
-                prev,
-                data.questions as UnansweredQuestionEntry[],
-                10,
-              ),
-            );
-          }
-        })
-        .catch(() => {
-          // Silently ignore
-        });
-
-      fetch('/api/knowledge-health', {
-        headers: { Authorization: `Bearer ${idToken}` },
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data && data.pdfHealth) {
-            setPdfHealth(data.pdfHealth as PdfKnowledgeHealthSummary);
-          }
-        })
-        .catch(() => {
-          // Silently ignore
-        });
-    }
-
-    fetchStaffAnalyticsSummary()
-      .then((counts) => {
-        setStaffAnalyticsCounts(counts);
-        return fetchConsentedAssessmentInsights(counts);
+        if (counts) {
+          setStaffAnalyticsCounts(counts);
+        }
+        return fetchConsentedAssessmentInsights(counts, days);
       })
       .then((insights) => setStaffAssessmentInsights(insights))
       .catch(() => {
@@ -2591,6 +2548,12 @@ export default function App() {
               signedInUser={signedInUser}
               ageAttestation={signedInUser ? '18_or_older' : null}
               studentProfile={studentProfile}
+              onAssessmentCompleted={(summary) =>
+                handleUpdateStudentProfile({
+                  ...studentProfile,
+                  careerAssessmentSummary: summary,
+                })
+              }
               onRequestSignIn={handleRequestSignIn}
               uiCopy={uiCopy}
             />
@@ -2847,7 +2810,6 @@ export default function App() {
                           }}
                           onToggleSpeak={handleToggleSpeak}
                           onEscalationSuccess={handleEscalationSuccess}
-                          onSwitchJourneyMode={(targetMode) => handleSwitchJourneyMode(targetMode)}
                           onOpenEligibilityChecker={(tab, ids) => openEligibilityChecker(tab, ids)}
                           onRequestCallbackFromCounsellor={handleCounsellorCallback}
                           onOpenAdmissionResolver={() => {

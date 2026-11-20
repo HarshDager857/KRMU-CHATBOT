@@ -237,7 +237,7 @@ export function TrustPagesModal({
                   </p>
                   <ul className="mt-1.5 list-disc pl-4 space-y-1">
                     <li>
-                      <strong>Career-Fit Assessment (Beta):</strong> 5-question guided matching tool grounded in KRMU&apos;s verified programme catalogue.
+                      <strong>Career-Fit Assessment (Beta):</strong> Offers a <strong>Quick Assessment</strong> (~5 minutes, 15 questions; fast, indicative results with an upgrade path) and a <strong>Detailed Assessment</strong> (~20–25 minutes, 51 shuffled questions across aptitude, work-style, interests, and preferences; full report and charts), grounded in KRMU&apos;s verified programme catalogue. Guidance tool, not a clinical or official test.
                     </li>
                     <li>
                       <strong>Optional Google Sign-In Sync (18+):</strong> Syncs profile, checklist progress, and assessment results to Firestore for signed-in adult users while preserving guest browser-only localStorage.

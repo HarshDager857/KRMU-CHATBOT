@@ -17,7 +17,9 @@ import {
   DISPLAY_OPTION_LETTERS,
   ServerAssessmentAttemptStore,
   getAttemptScope,
+  normalizeAssessmentType,
   serializeClientAssessmentAttempt,
+  type CarriedAttemptSeed,
 } from './src/assessment/attemptAssembler.server.ts';
 import { validateNarrativeJson } from './src/assessment/narrativeValidation.ts';
 import { APTITUDE_QUESTIONS } from './src/assessment/questions.ts';
@@ -25,7 +27,7 @@ import {
   scoreCareerFitAssessment,
   type AssessmentSubmissionInput,
 } from './src/assessment/scoring.ts';
-import type { AptitudeReviewExplanation } from './src/types/platform.ts';
+import type { AptitudeReviewExplanation, AssessmentType } from './src/types/platform.ts';
 import { PROGRAMME_CATALOG } from './src/utils/programmeCatalog.ts';
 import { CAMPUS_OVERVIEW } from './src/data/campusLocations.ts';
 import {
@@ -55,6 +57,10 @@ import {
   parseFreeTextEligibilityQuery,
 } from './src/utils/eligibilityEngine.ts';
 import { retrieveKnowledgeForQuery } from './src/utils/knowledgeRetrieval.ts';
+import {
+  LOCKED_STUDENT_SERVICES_REPLY,
+  isGatedStudentServicesQuery,
+} from './src/utils/routeAccess.ts';
 import {
   getGroundedMatchmakerDetails,
   type MatchmakerDetailRequestItem,
@@ -91,6 +97,8 @@ interface EscalationEntry {
   query: string;
   situation?: string;
   category?: string;
+  assessmentType?: AssessmentType;
+  assessmentStatus?: 'Indicative' | 'Detailed';
   createdAt: string;
   status: 'Pending' | 'Contacted' | 'Resolved';
   webhookSent: boolean;
@@ -226,6 +234,73 @@ async function verifyFirebaseIdToken(
   }
 }
 
+async function resolveServerPortalAccess(req: Request): Promise<boolean> {
+  const user = await verifyFirebaseIdToken(req.headers.authorization);
+  if (!user) return false;
+
+  if (BOOTSTRAPPED_ADMIN_EMAILS.has(user.email.trim().toLowerCase())) {
+    return true;
+  }
+
+  try {
+    const authHeaders = { Authorization: `Bearer ${user.idToken}` };
+    const keyParam = `key=${encodeURIComponent(FIREBASE_CFG.apiKey)}`;
+    const [userResp, linkResp, enrollmentResp] = await Promise.all([
+      fetch(`${FIRESTORE_BASE_URL}/users/${encodeURIComponent(user.uid)}?${keyParam}`, {
+        headers: authHeaders,
+      }),
+      fetch(`${FIRESTORE_BASE_URL}/student_links/${encodeURIComponent(user.uid)}?${keyParam}`, {
+        headers: authHeaders,
+      }),
+      fetch(`${FIRESTORE_BASE_URL}/enrollments/${encodeURIComponent(user.uid)}?${keyParam}`, {
+        headers: authHeaders,
+      }),
+    ]);
+
+    if (!userResp.ok) return false;
+    const userJson = (await userResp.json()) as {
+      fields?: {
+        role?: { stringValue?: string };
+        portalUnlocked?: { booleanValue?: boolean };
+        enrolledRollNumber?: { stringValue?: string };
+      };
+    };
+
+    const role = userJson.fields?.role?.stringValue;
+    if (role === 'admin' || role === 'staff' || role === 'moderator') {
+      return true;
+    }
+
+    if (
+      userJson.fields?.portalUnlocked?.booleanValue !== true ||
+      !linkResp.ok ||
+      !enrollmentResp.ok
+    ) {
+      return false;
+    }
+
+    const [linkJson, enrollmentJson] = (await Promise.all([
+      linkResp.json(),
+      enrollmentResp.json(),
+    ])) as [
+      { fields?: { rollNumber?: { stringValue?: string } } },
+      { fields?: { verified?: { booleanValue?: boolean } } },
+    ];
+
+    const userRoll = userJson.fields?.enrolledRollNumber?.stringValue || '';
+    const linkRoll = linkJson.fields?.rollNumber?.stringValue || '';
+    const isVerifiedEnrollment = enrollmentJson.fields?.verified?.booleanValue === true;
+
+    return (
+      isVerifiedEnrollment &&
+      /^\d{6,12}$/.test(userRoll) &&
+      userRoll === linkRoll
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function requireStaffOrAdmin(
   req: Request,
   res: Response,
@@ -311,6 +386,14 @@ function mapFirestoreEscalationDoc(docObj: {
     query: fields.query?.stringValue || '',
     ...(fields.situation?.stringValue ? { situation: fields.situation.stringValue } : {}),
     ...(fields.category?.stringValue ? { category: fields.category.stringValue } : {}),
+    ...(fields.assessmentType?.stringValue === 'quick' ||
+    fields.assessmentType?.stringValue === 'detailed'
+      ? { assessmentType: fields.assessmentType.stringValue }
+      : {}),
+    ...(fields.assessmentStatus?.stringValue === 'Indicative' ||
+    fields.assessmentStatus?.stringValue === 'Detailed'
+      ? { assessmentStatus: fields.assessmentStatus.stringValue }
+      : {}),
     createdAt: fields.createdAtIso?.stringValue || new Date().toISOString(),
     status,
     webhookSent: Boolean(fields.webhookSent?.booleanValue),
@@ -1492,6 +1575,36 @@ async function startServer() {
       recordDailyStat('language_used', { language: chatLanguage });
     }
 
+    const unlocked = await resolveServerPortalAccess(req);
+
+    // Gate questions about hidden student modules for unverified/signed-out visitors
+    if (!unlocked && isGatedStudentServicesQuery(userMessage)) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+      res.write(': stream-open\n\n');
+
+      const replyPayload = `${LOCKED_STUDENT_SERVICES_REPLY}\n[[SOURCE: admissions]]\n[[JOURNEY: admission]]`;
+      const firstTokenMs = Math.round(performance.now() - reqStartMs);
+      res.write(`data: ${JSON.stringify({ text: replyPayload })}\n\n`);
+      const totalMs = Math.round(performance.now() - reqStartMs);
+      res.write(
+        `data: ${JSON.stringify({
+          done: true,
+          ttftMs: firstTokenMs,
+          totalMs,
+          hasExpiredEntries: false,
+          lastVerified: '2026-11-15',
+          pdfCandidates: [],
+          qaBelowThreshold: false,
+        })}\n\n`,
+      );
+      res.end();
+      return;
+    }
+
     // Deterministic eligibility check runs in code before/without invoking the AI model
     const parsedEligibility = parseFreeTextEligibilityQuery(userMessage, studentProfile);
     if (parsedEligibility.isEligibilityCheck) {
@@ -1629,7 +1742,13 @@ async function startServer() {
       .filter(Boolean);
 
     await pdfIndexPromise;
-    const retrieval = retrieveKnowledgeForQuery(userMessage, recentUserMessages, 8);
+    const retrieval = retrieveKnowledgeForQuery(
+      userMessage,
+      recentUserMessages,
+      8,
+      undefined,
+      { unlocked },
+    );
     const pdfRetrieval = retrievePdfChunksForQuery(userMessage, recentUserMessages, 4);
     const retrievedIds = retrieval.entries.map((entry) => entry.id);
     const retrievedPdfLabels = pdfRetrieval.chunks.map((c) => `${c.file}#p${c.page}`);
@@ -1706,6 +1825,7 @@ async function startServer() {
         pdfRetrieval.currentAcademicYear,
         journeyMode,
         studentProfileSummary,
+        unlocked,
       );
 
       const requestParams = {
@@ -1747,6 +1867,13 @@ async function startServer() {
       let firstTokenMs: number | null = null;
       let totalChars = 0;
       let streamedText = '';
+      let lockedBuffer = '';
+
+      const sanitizeLockedSegment = (segment: string): string =>
+        segment
+          .replace(/\[\[OPEN[a-zA-Z0-9_:-]*(?:\s*:\s*[^\]]*)?\]\]/gi, '')
+          .replace(/\bstudent\s+dashboard\b/gi, 'student services for admitted students')
+          .replace(/\bcampus\s+community\b/gi, 'student services for admitted students');
 
       for await (const chunk of stream) {
         if (clientDisconnected || timedOut) break;
@@ -1756,9 +1883,30 @@ async function startServer() {
             firstTokenMs = Math.round(performance.now() - reqStartMs);
           }
           totalChars += text.length;
-          streamedText += text;
-          res.write(`data: ${JSON.stringify({ text })}\n\n`);
+          if (!unlocked) {
+            lockedBuffer = sanitizeLockedSegment(`${lockedBuffer}${text}`);
+            const holdback = 24;
+            if (lockedBuffer.length > holdback) {
+              const safeOut = lockedBuffer.slice(0, lockedBuffer.length - holdback);
+              lockedBuffer = lockedBuffer.slice(lockedBuffer.length - holdback);
+              streamedText += safeOut;
+              res.write(`data: ${JSON.stringify({ text: safeOut })}\n\n`);
+            }
+          } else {
+            const cleaned = text.replace(
+              /\[\[OPEN[a-zA-Z0-9_:-]*(?:\s*:\s*[^\]]*)?\]\]/gi,
+              '',
+            );
+            streamedText += cleaned;
+            res.write(`data: ${JSON.stringify({ text: cleaned })}\n\n`);
+          }
         }
+      }
+
+      if (!unlocked && lockedBuffer.length > 0 && !clientDisconnected && !timedOut) {
+        const tailOut = sanitizeLockedSegment(lockedBuffer);
+        streamedText += tailOut;
+        res.write(`data: ${JSON.stringify({ text: tailOut })}\n\n`);
       }
 
       const totalMs = Math.round(performance.now() - reqStartMs);
@@ -1884,6 +2032,9 @@ async function startServer() {
     const body = (req.body ?? {}) as {
       attemptId?: unknown;
       previousAttemptId?: unknown;
+      upgradeFromAttemptId?: unknown;
+      carriedQuickAttempt?: unknown;
+      assessmentType?: unknown;
       clientKey?: unknown;
       forceNew?: unknown;
       resumeOnly?: unknown;
@@ -1891,6 +2042,7 @@ async function startServer() {
     };
 
     const userKey = await resolveAssessmentUserKey(req, body.clientKey);
+    const assessmentType = normalizeAssessmentType(body.assessmentType);
     const requestedAttemptId =
       typeof body.attemptId === 'string' ? body.attemptId.trim().slice(0, 80) : '';
     const forceNew = body.forceNew === true;
@@ -1898,14 +2050,21 @@ async function startServer() {
 
     if (!forceNew && requestedAttemptId) {
       const existing = assessmentAttemptStore.getAttempt(requestedAttemptId);
-      if (existing && !existing.completed) {
+      if (
+        existing &&
+        !existing.completed &&
+        normalizeAssessmentType(existing.assessmentType) === assessmentType
+      ) {
         res.json(serializeClientAssessmentAttempt(existing));
         return;
       }
     }
 
     if (resumeOnly) {
-      const activeExisting = assessmentAttemptStore.getActiveUncompletedAttempt(userKey);
+      const activeExisting = assessmentAttemptStore.getActiveUncompletedAttempt(
+        userKey,
+        body.assessmentType ? assessmentType : undefined,
+      );
       if (!activeExisting) {
         res.status(404).json({ error: 'No paused assessment attempt found.' });
         return;
@@ -1918,13 +2077,45 @@ async function startServer() {
       typeof body.previousAttemptId === 'string'
         ? body.previousAttemptId.trim().slice(0, 80)
         : null;
+    const upgradeFromAttemptId =
+      typeof body.upgradeFromAttemptId === 'string'
+        ? body.upgradeFromAttemptId.trim().slice(0, 80)
+        : null;
+
+    let carriedQuickAttempt: CarriedAttemptSeed | null = null;
+    if (
+      assessmentType === 'detailed' &&
+      body.carriedQuickAttempt &&
+      typeof body.carriedQuickAttempt === 'object'
+    ) {
+      const rawCarried = body.carriedQuickAttempt as Record<string, unknown>;
+      const toStrList = (val: unknown, maxLen: number): string[] =>
+        Array.isArray(val)
+          ? val.filter((x): x is string => typeof x === 'string').slice(0, maxLen)
+          : [];
+      carriedQuickAttempt = {
+        attemptId:
+          typeof rawCarried.attemptId === 'string'
+            ? rawCarried.attemptId.trim().slice(0, 80)
+            : upgradeFromAttemptId ?? undefined,
+        aptitudeQuestionIds: toStrList(rawCarried.aptitudeQuestionIds, 20),
+        sjtQuestionIds: toStrList(rawCarried.sjtQuestionIds, 12),
+        interestQuestionIds: toStrList(rawCarried.interestQuestionIds, 15),
+        preferenceQuestionIds: toStrList(rawCarried.preferenceQuestionIds, 4),
+      };
+    }
 
     const record = assessmentAttemptStore.createNewAttempt({
       userKey,
+      assessmentType,
       previousAttemptId,
+      upgradeFromAttemptId,
+      carriedQuickAttempt,
     });
     recordDailyStat('assessment_started', {
-      level: body.level === 'PG' ? 'PG' : undefined,
+      level: body.level === 'PG' ? 'PG' : 'UG',
+      assessmentType,
+      upgradedFromQuick: Boolean(upgradeFromAttemptId || carriedQuickAttempt),
     });
     res.status(201).json(serializeClientAssessmentAttempt(record));
   });
@@ -1946,7 +2137,9 @@ async function startServer() {
 
   // Deterministic Career-Fit Assessment scoring endpoint (answers stay server-side; zero AI calls)
   app.post('/api/assessment/score', (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as Partial<AssessmentSubmissionInput>;
+    const body = (req.body ?? {}) as Partial<AssessmentSubmissionInput> & {
+      durationSeconds?: unknown;
+    };
     const level: 'UG' | 'PG' = body.level === 'PG' ? 'PG' : 'UG';
     const attemptId =
       typeof body.attemptId === 'string' ? body.attemptId.trim().slice(0, 80) : '';
@@ -1956,6 +2149,10 @@ async function startServer() {
       res.status(404).json({ error: 'Assessment attempt not found or expired. Please start a new attempt.' });
       return;
     }
+
+    const assessmentType = attemptRecord
+      ? normalizeAssessmentType(attemptRecord.assessmentType)
+      : normalizeAssessmentType(body.assessmentType);
 
     const sanitizeOptionLetterMap = (
       raw: unknown,
@@ -2004,6 +2201,7 @@ async function startServer() {
     const allowedLetters = new Set(['A', 'B', 'C', 'D']);
     const submission: AssessmentSubmissionInput = {
       ...(attemptId ? { attemptId } : {}),
+      assessmentType,
       level,
       eligibilityInput:
         body.eligibilityInput && typeof body.eligibilityInput === 'object'
@@ -2060,12 +2258,25 @@ async function startServer() {
       assessmentAttemptStore.markCompleted(attemptRecord.attemptId);
     }
 
-    recordDailyStat('assessment_completed', { level });
+    const durationSeconds =
+      typeof body.durationSeconds === 'number' && Number.isFinite(body.durationSeconds)
+        ? Math.max(0, Math.min(7200, Math.round(body.durationSeconds)))
+        : undefined;
+
+    recordDailyStat('assessment_completed', {
+      level,
+      assessmentType,
+      ...(durationSeconds && durationSeconds > 0 ? { durationSeconds } : {}),
+    });
     recordDailyStat('programmes_recommended', {
+      assessmentType,
       programmes: result.topRecommendations.slice(0, 3).map((rec) => rec.programmeId),
     });
 
-    res.json({ ...result, aptitudeExplanations });
+    res.json({
+      ...result,
+      ...(assessmentType === 'detailed' ? { aptitudeExplanations } : {}),
+    });
   });
 
   const ASSESSMENT_NARRATIVE_SCHEMA = {
@@ -2104,6 +2315,11 @@ async function startServer() {
     }
 
     const body = (req.body ?? {}) as Record<string, unknown>;
+    const assessmentType = normalizeAssessmentType(body.assessmentType);
+    if (assessmentType === 'quick') {
+      res.json({ fallback: true, narrative: null, reason: 'Quick assessment uses one-page summary' });
+      return;
+    }
     const firstName =
       typeof body.firstName === 'string' && body.firstName.trim()
         ? body.firstName.trim().slice(0, 60)
@@ -2277,17 +2493,17 @@ async function startServer() {
   // Portal unlock (Demo-grade verification), course selection, and enrollment state
   // are handled client-side via Firebase Firestore security rules (Starter Tier compatible).
 
-  // Legacy demo OTP endpoints retired in favour of server-verified /api/portal/*
+  // Legacy demo OTP endpoints retired in favour of Demo-grade client verification
   app.post('/api/student-auth/request-otp', (_req: Request, res: Response) => {
     res.status(410).json({
-      error: 'Legacy demo OTP login is retired. Choose your course in Admission Helpdesk to receive your roll number.',
+      error: 'Legacy demo OTP login is retired. Choose your course in Admission Helpdesk to receive your roll or admission number.',
       code: 'ENDPOINT_RETIRED',
     });
   });
 
   app.post('/api/student-auth/verify-otp', (_req: Request, res: Response) => {
     res.status(410).json({
-      error: 'Legacy demo OTP verification is retired. Use /api/portal/verify.',
+      error: 'Legacy demo OTP verification is retired.',
       code: 'ENDPOINT_RETIRED',
     });
   });
@@ -2322,7 +2538,7 @@ async function startServer() {
 
   app.get('/api/student-auth/verified-record/:rollNumber', (_req: Request, res: Response) => {
     res.status(410).json({
-      error: 'Legacy verified-record endpoint is retired. Use /api/portal/record.',
+      error: 'Legacy verified-record endpoint is retired.',
       code: 'ENDPOINT_RETIRED',
     });
   });
@@ -2387,6 +2603,14 @@ async function startServer() {
       typeof body?.situation === 'string' ? body.situation.trim().slice(0, 260) : '';
     const category =
       typeof body?.category === 'string' ? body.category.trim().slice(0, 80) : '';
+    const rawAssessType = body?.assessmentType;
+    const assessmentType: AssessmentType | undefined =
+      rawAssessType === 'quick' || rawAssessType === 'detailed' ? rawAssessType : undefined;
+    const rawAssessStatus = body?.assessmentStatus;
+    const assessmentStatus: 'Indicative' | 'Detailed' | undefined =
+      rawAssessStatus === 'Indicative' || rawAssessStatus === 'Detailed'
+        ? rawAssessStatus
+        : undefined;
     const webhookSent = Boolean(body?.webhookSent);
 
     if (!name || phone.length < 10 || !queryText) {
@@ -2414,6 +2638,8 @@ async function startServer() {
     };
     if (situation) fields.situation = { stringValue: situation };
     if (category) fields.category = { stringValue: category };
+    if (assessmentType) fields.assessmentType = { stringValue: assessmentType };
+    if (assessmentStatus) fields.assessmentStatus = { stringValue: assessmentStatus };
 
     const docPath = `projects/${FIREBASE_CFG.projectId}/databases/${FIREBASE_CFG.firestoreDatabaseId}/documents/escalations/${id}`;
     const result = await firestoreCommitWrite(
@@ -2447,6 +2673,8 @@ async function startServer() {
       query: queryText,
       ...(situation ? { situation } : {}),
       ...(category ? { category } : {}),
+      ...(assessmentType ? { assessmentType } : {}),
+      ...(assessmentStatus ? { assessmentStatus } : {}),
       createdAt: createdAtIso,
       status: 'Pending',
       webhookSent,

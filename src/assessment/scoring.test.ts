@@ -23,6 +23,7 @@ import {
   PROGRAMME_ASSESSMENT_PROFILES,
 } from './programmeProfiles.ts';
 import {
+  QUICK_INDICATIVE_LABEL,
   APTITUDE_QUESTIONS,
   ASSESSMENT_GUIDANCE_DISCLAIMER,
   ASSESSMENT_PARTS,
@@ -35,7 +36,11 @@ import {
   getQuestionBankSummary,
   type OptionLetter,
 } from './questions.ts';
-import { scoreCareerFitAssessment } from './scoring.ts';
+import {
+  computeFitLevel,
+  pickPrimaryAssessmentResult,
+  scoreCareerFitAssessment,
+} from './scoring.ts';
 import { validateNarrativeJson } from './narrativeValidation.ts';
 
 function buildAllCorrectAptitudeAnswers(): Record<string, OptionLetter> {
@@ -65,7 +70,7 @@ test('question bank matches exact counts, timing, spread, and server-only mappin
   ]);
   assert.equal(
     ASSESSMENT_GUIDANCE_DISCLAIMER,
-    'This is a guidance tool, not a clinical or official test.',
+    'Guidance tool, not a clinical or official test.',
   );
 
   // 48 aptitude: 12 logical, 12 numerical, 12 verbal, 12 pattern
@@ -302,6 +307,9 @@ test('computes aptitude percentages, work-style indicators (no total score), and
   assert.equal(result.topRecommendations.length, 3);
   for (const rec of result.topRecommendations) {
     assert.ok(rec.breakdown.contributingFactors.length >= 4);
+    assert.ok(typeof rec.breakdown.aptitudeFitPercent === 'number');
+    assert.ok(typeof rec.breakdown.interestFitPercent === 'number');
+    assert.ok(typeof rec.breakdown.goalPreferenceFitPercent === 'number');
     assert.equal(
       rec.matchPercentage,
       Math.round(
@@ -680,5 +688,258 @@ test('each attempt contains exactly 5 questions per aptitude area, zero duplicat
     }
   }
 });
+
+test('Quick assessment draws exactly 2 aptitude questions per area (15 total), Detailed draws 5 (51 total), and neither repeats questions', () => {
+  const aptAreaMap = new Map(APTITUDE_QUESTIONS.map((q) => [q.id, q.area]));
+
+  for (let seed = 301; seed <= 310; seed += 1) {
+    const quickAttempt = createAssessmentAttempt({ assessmentType: 'quick', seed });
+    assert.equal(quickAttempt.assessmentType, 'quick');
+    assert.equal(quickAttempt.aptitudeQuestionIds.length, 8);
+    assert.equal(quickAttempt.sjtQuestionIds.length, 3);
+    assert.equal(quickAttempt.interestQuestionIds.length, 4);
+    assert.equal(quickAttempt.preferenceQuestionIds.length, 0);
+
+    const quickIds = getAllQuestionIdsInAttempt(quickAttempt);
+    assert.equal(quickIds.length, 15);
+    assert.equal(new Set(quickIds).size, 15);
+
+    const quickAreaCounts: Record<string, number> = {
+      logical: 0,
+      numerical: 0,
+      verbal: 0,
+      pattern: 0,
+    };
+    for (const qId of quickAttempt.aptitudeQuestionIds) {
+      quickAreaCounts[aptAreaMap.get(qId)!] += 1;
+    }
+    assert.deepEqual(quickAreaCounts, {
+      logical: 2,
+      numerical: 2,
+      verbal: 2,
+      pattern: 2,
+    });
+
+    const detailedAttempt = createAssessmentAttempt({ assessmentType: 'detailed', seed });
+    assert.equal(detailedAttempt.assessmentType, 'detailed');
+    assert.equal(detailedAttempt.aptitudeQuestionIds.length, 20);
+    assert.equal(detailedAttempt.sjtQuestionIds.length, 12);
+    assert.equal(detailedAttempt.interestQuestionIds.length, 15);
+    assert.equal(detailedAttempt.preferenceQuestionIds.length, 4);
+
+    const detailedIds = getAllQuestionIdsInAttempt(detailedAttempt);
+    assert.equal(detailedIds.length, 51);
+    assert.equal(new Set(detailedIds).size, 51);
+
+    const detailedAreaCounts: Record<string, number> = {
+      logical: 0,
+      numerical: 0,
+      verbal: 0,
+      pattern: 0,
+    };
+    for (const qId of detailedAttempt.aptitudeQuestionIds) {
+      detailedAreaCounts[aptAreaMap.get(qId)!] += 1;
+    }
+    assert.deepEqual(detailedAreaCounts, {
+      logical: 5,
+      numerical: 5,
+      verbal: 5,
+      pattern: 5,
+    });
+  }
+});
+
+test('Quick-to-Detailed upgrade reuses Quick questions & option orders without duplicates and fills remaining slots', () => {
+  const aptAreaMap = new Map(APTITUDE_QUESTIONS.map((q) => [q.id, q.area]));
+  const tmpStorePath = `/tmp/krmu-test-upgrade-${Date.now()}-${Math.random().toString(36).slice(2)}.json`;
+
+  try {
+    const store = new ServerAssessmentAttemptStore(tmpStorePath);
+    const quick = store.createNewAttempt({
+      assessmentType: 'quick',
+      userKey: 'uid:upgrade-student',
+    });
+    assert.equal(getAllQuestionIdsInAttempt(quick).length, 15);
+    store.markCompleted(quick.attemptId);
+
+    const upgraded = store.createNewAttempt({
+      assessmentType: 'detailed',
+      userKey: 'uid:upgrade-student',
+      upgradeFromAttemptId: quick.attemptId,
+    });
+
+    assert.equal(upgraded.assessmentType, 'detailed');
+    assert.equal(upgraded.upgradedFromAttemptId, quick.attemptId);
+    assert.equal(upgraded.aptitudeQuestionIds.length, 20);
+    assert.equal(upgraded.sjtQuestionIds.length, 12);
+    assert.equal(upgraded.interestQuestionIds.length, 15);
+    assert.equal(upgraded.preferenceQuestionIds.length, 4);
+
+    const allUpgradedIds = getAllQuestionIdsInAttempt(upgraded);
+    assert.equal(allUpgradedIds.length, 51);
+    assert.equal(new Set(allUpgradedIds).size, 51);
+
+    // Every Quick question must be carried over along with its exact option order
+    const quickIds = getAllQuestionIdsInAttempt(quick);
+    for (const qId of quickIds) {
+      assert.ok(allUpgradedIds.includes(qId), `Missing carried Quick question ${qId}`);
+      assert.deepEqual(
+        upgraded.optionOrderByQuestionId[qId],
+        quick.optionOrderByQuestionId[qId],
+      );
+    }
+
+    // Carried count equals 15
+    assert.equal(upgraded.carriedQuestionIds?.length, 15);
+
+    // Area counts remain 5 per area after carrying 2 per area
+    const areaCounts: Record<string, number> = {
+      logical: 0,
+      numerical: 0,
+      verbal: 0,
+      pattern: 0,
+    };
+    for (const qId of upgraded.aptitudeQuestionIds) {
+      areaCounts[aptAreaMap.get(qId)!] += 1;
+    }
+    assert.deepEqual(areaCounts, { logical: 5, numerical: 5, verbal: 5, pattern: 5 });
+  } finally {
+    if (fs.existsSync(tmpStorePath)) {
+      fs.unlinkSync(tmpStorePath);
+    }
+  }
+});
+
+test('Quick scoring works with shuffled options, flags ineligible programmes, and NEVER exposes exact percentages', () => {
+  const attempt = createAssessmentAttempt({
+    assessmentType: 'quick',
+    seed: 987654,
+    userKey: 'uid:quick-shuffle-user',
+  });
+  const clientAttempt = serializeClientAssessmentAttempt(attempt);
+  assert.equal(clientAttempt.assessmentType, 'quick');
+  assert.equal(clientAttempt.sections.aptitude.length, 8);
+  assert.equal(clientAttempt.sections.sjt.length, 3);
+  assert.equal(clientAttempt.sections.interest.length, 4);
+  assert.equal(clientAttempt.sections.preference.length, 0);
+
+  // Pick all correct aptitude answers using shuffled option.id
+  const aptitudeAnswers: Record<string, OptionLetter> = {};
+  for (const q of clientAttempt.sections.aptitude) {
+    const correctId = APTITUDE_ANSWER_KEY[q.id].correctOption;
+    const match = q.options.find((o) => o.id === correctId);
+    assert.ok(match);
+    aptitudeAnswers[q.id] = match.id;
+  }
+
+  const sjtAnswers: Record<string, OptionLetter> = {};
+  for (const q of clientAttempt.sections.sjt) {
+    const mapping = SJT_OPTION_MAPPINGS[q.id];
+    const picked = q.options.find((o) => mapping[o.id] === 'teamwork') ?? q.options[0];
+    sjtAnswers[q.id] = picked.id;
+  }
+
+  const interestAnswers: Record<string, 'A' | 'B'> = {};
+  for (const q of clientAttempt.sections.interest) {
+    const mapping = INTEREST_OPTION_MAPPINGS[q.id];
+    const picked =
+      q.options.find((o) => mapping[o.id] === 'Things') ??
+      q.options.find((o) => mapping[o.id] === 'Data') ??
+      q.options[0];
+    interestAnswers[q.id] = picked.id;
+  }
+
+  const quickResult = scoreCareerFitAssessment(
+    {
+      attemptId: clientAttempt.attemptId,
+      assessmentType: 'quick',
+      level: 'UG',
+      eligibilityInput: {
+        class12Percent: 75,
+        class12Stream: 'commerce',
+        subjects: ['commerce'],
+        subjectsExplicitlySpecified: true,
+      },
+      aptitudeAnswers,
+      sjtAnswers,
+      interestAnswers,
+      preferenceAnswers: {},
+    },
+    APTITUDE_ANSWER_KEY,
+    getAttemptScope(attempt),
+  );
+
+  assert.equal(quickResult.assessmentType, 'quick');
+  assert.equal(quickResult.isIndicative, true);
+  assert.equal(quickResult.statusLabel, 'Indicative');
+  assert.equal(quickResult.indicativeLabel, QUICK_INDICATIVE_LABEL);
+  assert.equal(quickResult.disclaimer, 'Guidance tool, not a clinical or official test.');
+
+  // Quick must NOT expose aptitude or interest percentage arrays
+  assert.deepEqual(quickResult.aptitudeByArea, []);
+  assert.deepEqual(quickResult.interestProfile, []);
+
+  // Top 3 produced and ineligible PCM programmes excluded/flagged
+  assert.equal(quickResult.topRecommendations.length, 3);
+  const topIds = new Set(quickResult.topRecommendations.map((r) => r.programmeId));
+  assert.equal(topIds.has('btech-cse'), false);
+  assert.ok(
+    quickResult.flaggedIneligibleProgrammes.some((p) => p.programmeId === 'btech-cse'),
+  );
+
+  // Quick recommendations NEVER contain exact percentages anywhere
+  const allReturnedMatches = [
+    ...quickResult.topRecommendations,
+    ...quickResult.flaggedIneligibleProgrammes,
+    ...quickResult.moreInformationRequiredProgrammes,
+  ];
+  for (const rec of quickResult.topRecommendations) {
+    assert.equal(rec.oneLineReason.includes('%'), false);
+  }
+  for (const rec of allReturnedMatches) {
+    assert.equal(rec.matchPercentage, undefined);
+    assert.ok(['Strong fit', 'Good fit', 'Possible fit'].includes(rec.fitLevel));
+    assert.ok(rec.oneLineReason.length > 0);
+    assert.equal(rec.breakdown.aptitudeFitPercent, undefined);
+    assert.equal(rec.breakdown.aptitudeWeightedContribution, undefined);
+    assert.equal(rec.breakdown.interestFitPercent, undefined);
+    assert.equal(rec.breakdown.interestWeightedContribution, undefined);
+    assert.equal(rec.breakdown.goalPreferenceFitPercent, undefined);
+    assert.equal(rec.breakdown.goalPreferenceWeightedContribution, undefined);
+    assert.deepEqual(rec.breakdown.aptitudeAreaAlignment, []);
+    assert.deepEqual(rec.breakdown.interestAlignment, []);
+    for (const factor of rec.breakdown.contributingFactors) {
+      assert.equal(factor.includes('%'), false, `Unexpected % in Quick factor: ${factor}`);
+    }
+  }
+});
+
+test('computeFitLevel and pickPrimaryAssessmentResult prioritize completed Detailed over Quick', () => {
+  assert.equal(computeFitLevel(85), 'Strong fit');
+  assert.equal(computeFitLevel(70), 'Strong fit');
+  assert.equal(computeFitLevel(69), 'Good fit');
+  assert.equal(computeFitLevel(50), 'Good fit');
+  assert.equal(computeFitLevel(49), 'Possible fit');
+
+  const onlyQuick = pickPrimaryAssessmentResult([
+    { id: 'q1', assessmentType: 'quick', createdAtIso: '2026-11-18T10:00:00Z' },
+  ]);
+  assert.equal(onlyQuick?.id, 'q1');
+
+  // Even when a newer Quick result exists, Detailed remains primary
+  const primaryWithDetailed = pickPrimaryAssessmentResult([
+    { id: 'q2', assessmentType: 'quick', createdAtIso: '2026-11-19T12:00:00Z' },
+    { id: 'd1', assessmentType: 'detailed', createdAtIso: '2026-11-17T09:00:00Z' },
+  ]);
+  assert.equal(primaryWithDetailed?.id, 'd1');
+
+  // Multiple Detailed results pick the newest Detailed
+  const newestDetailed = pickPrimaryAssessmentResult([
+    { id: 'd1', assessmentType: 'detailed', createdAtIso: '2026-11-17T09:00:00Z' },
+    { id: 'd2', assessmentType: 'detailed', createdAtIso: '2026-11-19T09:00:00Z' },
+  ]);
+  assert.equal(newestDetailed?.id, 'd2');
+});
+
 
 

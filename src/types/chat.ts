@@ -19,6 +19,20 @@ export interface EntranceExamSelection {
   scoreAvailable: boolean;
 }
 
+export interface CareerAssessmentContextSummary {
+  assessmentType: 'quick' | 'detailed';
+  statusLabel: 'Indicative' | 'Detailed';
+  level: 'UG' | 'PG';
+  updatedAtIso: string;
+  topProgrammes: Array<{
+    programmeName: string;
+    fitLevel: string;
+    matchPercentage?: number;
+    eligibilityStatus: string;
+  }>;
+  topInterests: string[];
+}
+
 export interface StudentProfile {
   class10Percent?: number | null;
   class10Board?: string;
@@ -34,6 +48,7 @@ export interface StudentProfile {
   preferredCourse?: string;
   budget?: 'under_150' | '150_to_220' | '220_to_300' | 'above_300';
   hostelNeeded?: 'yes' | 'no' | 'unsure';
+  careerAssessmentSummary?: CareerAssessmentContextSummary;
   updatedAt?: string;
 }
 
@@ -46,6 +61,8 @@ export interface EscalationRecord {
   query: string;
   situation?: string;
   category?: string;
+  assessmentType?: 'quick' | 'detailed';
+  assessmentStatus?: 'Indicative' | 'Detailed';
   createdAt: string;
   status: EscalationStatus;
   webhookSent?: boolean;

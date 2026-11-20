@@ -1874,10 +1874,10 @@ export function StudentDashboardView({
                       <MessageSquareText className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
                       <div>
                         <h3 className="font-display text-sm font-bold text-krmu-navy dark:text-white">
-                          Kavya · New Student Mode
+                          Kavya
                         </h3>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Same KRMU Helpdesk assistant configured in New Student Mode
+                          Same KRMU Helpdesk assistant for student support
                         </p>
                       </div>
                     </div>
@@ -1937,7 +1937,6 @@ export function StudentDashboardView({
                           onQuickReply={(text) => onSendNewStudentMessage(text)}
                           onToggleSpeak={onToggleSpeak}
                           onEscalationSuccess={onEscalationSuccess}
-                          onSwitchJourneyMode={() => onOpenFullHelpdeskNewStudent()}
                         />
                       );
                     })}

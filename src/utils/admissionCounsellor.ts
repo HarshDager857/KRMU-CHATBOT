@@ -555,5 +555,23 @@ export function formatStudentProfileForSystemPrompt(
       `Class 10 (reference only — NOT used in eligibility rules): ${profile.class10Percent ?? 'N/A'}% (${profile.class10Board || 'board unspecified'})`,
     );
   }
+  if (profile.careerAssessmentSummary) {
+    const summary = profile.careerAssessmentSummary;
+    const isQuick = summary.assessmentType === 'quick';
+    const typeText = isQuick
+      ? 'Quick Assessment (Indicative result based on a short assessment — NEVER quote exact match percentages; mention fit levels and suggest Detailed Assessment if they want a deeper report)'
+      : 'Detailed Assessment (full psychometric & eligibility guidance)';
+    const progText = summary.topProgrammes
+      .slice(0, 3)
+      .map((p) => {
+        const pct =
+          !isQuick && typeof p.matchPercentage === 'number' ? `, ${p.matchPercentage}%` : '';
+        return `${p.programmeName} (${p.fitLevel}${pct}; ${p.eligibilityStatus})`;
+      })
+      .join('; ');
+    const intText =
+      summary.topInterests.length > 0 ? `; Top interests: ${summary.topInterests.join(', ')}` : '';
+    parts.push(`Career-Fit Assessment [${summary.level}, ${typeText}]: Top 3 = ${progText}${intText}`);
+  }
   return parts.join(' | ');
 }

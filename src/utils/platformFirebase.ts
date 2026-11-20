@@ -12,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { signOut, type User } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
@@ -29,13 +30,18 @@ import {
   type AnalyticsEventType,
   type AssessmentDraftDoc,
   type AssessmentFuturePlan,
+  type AssessmentHistoryEntry,
+  type AssessmentStatusLabel,
+  type AssessmentType,
   type CareerAssessmentSavedDoc,
   type ConsentPurpose,
   type EnrollmentStatusSummary,
+  type FitLevel,
   type ParentShareProgrammeSummary,
   type ParentShareRecord,
   type PlatformRole,
   type StaffAssessmentInsights,
+  type StaffAssessmentTypeMetrics,
   type UserAccountRecord,
 } from '../types/platform';
 import {
@@ -87,10 +93,9 @@ export function isBootstrappedAdminEmail(email?: string | null): boolean {
 
 export async function logAnalyticsEvent(
   eventType: AnalyticsEventType,
-  options?: { module?: string; label?: string },
+  options?: { module?: string; label?: string; assessmentType?: AssessmentType },
 ): Promise<void> {
   const id = makeSafeId('evt');
-  const docPath = `analytics_events/${id}`;
   const cleanModule = options?.module?.trim().slice(0, 64);
   const cleanLabel = options?.label?.trim().slice(0, 80);
 
@@ -100,6 +105,9 @@ export async function logAnalyticsEvent(
   };
   if (cleanModule) payload.module = cleanModule;
   if (cleanLabel) payload.label = cleanLabel;
+  if (options?.assessmentType === 'quick' || options?.assessmentType === 'detailed') {
+    payload.assessmentType = options.assessmentType;
+  }
 
   try {
     await setDoc(doc(db, 'analytics_events', id), payload);
@@ -403,6 +411,7 @@ export async function saveTrackerSliceToFirestore(
 // ---------------------------------------------------------------------------
 
 export const GUEST_ASSESSMENT_DRAFT_KEY = 'krmu_career_assessment_draft_v1';
+export const ASSESSMENT_HISTORY_LOCAL_KEY = 'krmu_career_assessment_history_v1';
 export const PARENT_SHARE_LOCAL_KEYS = 'krmu_career_assessment_shares_v1';
 
 const SHARE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -421,6 +430,55 @@ function generateSecureRandomString(length: number): string {
     out += SHARE_ALPHABET[bytes[i] % SHARE_ALPHABET.length];
   }
   return out;
+}
+
+export function loadLocalAssessmentHistory(
+  userId?: string | null,
+): AssessmentHistoryEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const scopeKey = userId ? `${ASSESSMENT_HISTORY_LOCAL_KEY}_${userId}` : ASSESSMENT_HISTORY_LOCAL_KEY;
+    const raw = window.localStorage.getItem(scopeKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is AssessmentHistoryEntry => Boolean(item && typeof item === 'object'))
+      .sort((a, b) => Date.parse(b.createdAtIso || '') - Date.parse(a.createdAtIso || ''));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalAssessmentHistoryEntry(
+  entry: AssessmentHistoryEntry,
+  userId?: string | null,
+): AssessmentHistoryEntry[] {
+  if (typeof window === 'undefined') return [entry];
+  try {
+    const scopeKey = userId ? `${ASSESSMENT_HISTORY_LOCAL_KEY}_${userId}` : ASSESSMENT_HISTORY_LOCAL_KEY;
+    const existing = loadLocalAssessmentHistory(userId);
+    const deduped = [
+      entry,
+      ...existing.filter((item) => item.id !== entry.id),
+    ].slice(0, 12);
+    window.localStorage.setItem(scopeKey, JSON.stringify(deduped));
+    return deduped;
+  } catch {
+    return [entry];
+  }
+}
+
+export function clearLocalAssessmentHistory(userId?: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ASSESSMENT_HISTORY_LOCAL_KEY);
+    if (userId) {
+      window.localStorage.removeItem(`${ASSESSMENT_HISTORY_LOCAL_KEY}_${userId}`);
+    }
+  } catch {
+    // Ignore storage error
+  }
 }
 
 export function saveGuestAssessmentDraft(draft: AssessmentDraftDoc): void {
@@ -462,6 +520,7 @@ export async function saveAssessmentDraftToFirestore(
   const cleanPayload = JSON.parse(
     JSON.stringify({
       userId: uid,
+      assessmentType: draft.assessmentType === 'quick' ? 'quick' : 'detailed',
       stage: draft.stage,
       firstName: draft.firstName.slice(0, 80),
       ageGroup: draft.ageGroup,
@@ -477,6 +536,27 @@ export async function saveAssessmentDraftToFirestore(
       interestAnswers: draft.interestAnswers ?? {},
       preferenceAnswers: draft.preferenceAnswers ?? {},
       futurePlan: draft.futurePlan ?? {},
+      ...(typeof draft.startedAtMs === 'number' && Number.isFinite(draft.startedAtMs)
+        ? { startedAtMs: Math.round(draft.startedAtMs) }
+        : {}),
+      ...(draft.upgradedFromAttemptId !== undefined
+        ? {
+            upgradedFromAttemptId: draft.upgradedFromAttemptId
+              ? String(draft.upgradedFromAttemptId).slice(0, 80)
+              : null,
+          }
+        : {}),
+      ...(Array.isArray(draft.carriedQuestionIds)
+        ? { carriedQuestionIds: draft.carriedQuestionIds.slice(0, 60) }
+        : {}),
+      ...(typeof draft.carriedAnsweredCount === 'number' && Number.isFinite(draft.carriedAnsweredCount)
+        ? {
+            carriedAnsweredCount: Math.max(
+              0,
+              Math.min(60, Math.round(draft.carriedAnsweredCount)),
+            ),
+          }
+        : {}),
       updatedAtIso: new Date().toISOString(),
     }),
   ) as Record<string, unknown>;
@@ -517,19 +597,29 @@ export async function saveAssessmentResultToFirestore(params: {
   ageGroup: AgeAttestation;
   shareConsent: boolean;
   level: 'UG' | 'PG';
+  assessmentType: AssessmentType;
+  isIndicative: boolean;
+  statusLabel: AssessmentStatusLabel;
   interestTrack: string;
   topClusters: string[];
   recommendedProgrammeIds: string[];
   topProgrammeNames: string[];
-  topMatchPercentages: number[];
-  aptitudeSummary: Array<{ area: string; label: string; percent: number }>;
+  topMatchPercentages?: number[];
+  fitLevels: FitLevel[];
+  oneLineReasons: string[];
+  eligibilityStatuses: string[];
+  feeDisplays: string[];
+  durationSeconds?: number;
+  upgradedFromQuick?: boolean;
+  aptitudeSummary?: Array<{ area: string; label: string; percent: number }>;
   workStyleSummary: Array<{ style: string; label: string; level: string }>;
-  interestSummary: Array<{ dimension: string; percent: number }>;
+  interestSummary?: Array<{ dimension: string; percent: number }>;
   futurePlan: AssessmentFuturePlan;
   answers: Record<string, string>;
 }): Promise<string> {
   const id = makeSafeId('asmt');
   const path = `assessments/${id}`;
+  const isQuick = params.assessmentType === 'quick';
   const docData: CareerAssessmentSavedDoc = {
     id,
     userId: params.userId,
@@ -537,14 +627,33 @@ export async function saveAssessmentResultToFirestore(params: {
     ageGroup: params.ageGroup,
     shareConsent: Boolean(params.shareConsent),
     level: params.level,
+    assessmentType: params.assessmentType,
+    isIndicative: Boolean(params.isIndicative),
+    statusLabel: params.statusLabel,
     interestTrack: params.interestTrack.slice(0, 100),
     topClusters: params.topClusters.slice(0, 5),
     recommendedProgrammeIds: params.recommendedProgrammeIds.slice(0, 10),
     topProgrammeNames: params.topProgrammeNames.slice(0, 5),
-    topMatchPercentages: params.topMatchPercentages.slice(0, 5),
-    aptitudeSummary: params.aptitudeSummary.slice(0, 6),
+    ...(!isQuick && Array.isArray(params.topMatchPercentages)
+      ? { topMatchPercentages: params.topMatchPercentages.slice(0, 5) }
+      : {}),
+    fitLevels: params.fitLevels.slice(0, 5),
+    oneLineReasons: params.oneLineReasons.slice(0, 5).map((r) => r.slice(0, 200)),
+    eligibilityStatuses: params.eligibilityStatuses.slice(0, 5),
+    feeDisplays: params.feeDisplays.slice(0, 5),
+    ...(typeof params.durationSeconds === 'number' && Number.isFinite(params.durationSeconds)
+      ? { durationSeconds: Math.max(0, Math.min(7200, Math.round(params.durationSeconds))) }
+      : {}),
+    ...(typeof params.upgradedFromQuick === 'boolean'
+      ? { upgradedFromQuick: params.upgradedFromQuick }
+      : {}),
+    ...(!isQuick && Array.isArray(params.aptitudeSummary)
+      ? { aptitudeSummary: params.aptitudeSummary.slice(0, 6) }
+      : {}),
     workStyleSummary: params.workStyleSummary.slice(0, 6),
-    interestSummary: params.interestSummary.slice(0, 6),
+    ...(!isQuick && Array.isArray(params.interestSummary)
+      ? { interestSummary: params.interestSummary.slice(0, 6) }
+      : {}),
     futurePlan: params.futurePlan,
     answers: params.answers,
     createdAtIso: new Date().toISOString(),
@@ -580,8 +689,32 @@ export async function fetchUserAssessmentsFromFirestore(
   }
 }
 
+function resolveCatalogProgrammeByKey(rawKey: string): {
+  programmeId: string;
+  programmeName: string;
+} {
+  const sanitizedKey = rawKey
+    .toLowerCase()
+    .replace(/&/g, '_')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const matched = PROGRAMME_CATALOG.find((item) => {
+    const norm = item.id
+      .toLowerCase()
+      .replace(/&/g, '_')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    return norm === sanitizedKey || item.id === rawKey;
+  });
+  return {
+    programmeId: matched?.id ?? rawKey,
+    programmeName: matched?.name ?? rawKey.replace(/_/g, ' '),
+  };
+}
+
 export async function fetchConsentedAssessmentInsights(
   analyticsCounts?: AnalyticsCounts | null,
+  dailyStats: DailyStatsDocument[] = [],
 ): Promise<StaffAssessmentInsights> {
   try {
     const q = query(
@@ -595,7 +728,16 @@ export async function fetchConsentedAssessmentInsights(
     });
 
     const progCounts = new Map<string, { programmeName: string; count: number }>();
+    const consentedProgsByType: Record<
+      AssessmentType,
+      Map<string, { programmeName: string; count: number }>
+    > = {
+      quick: new Map(),
+      detailed: new Map(),
+    };
+
     for (const d of docs) {
+      const docType: AssessmentType = d.assessmentType === 'quick' ? 'quick' : 'detailed';
       const ids = d.recommendedProgrammeIds ?? [];
       const names = d.topProgrammeNames ?? [];
       ids.forEach((pid, idx) => {
@@ -606,8 +748,128 @@ export async function fetchConsentedAssessmentInsights(
         } else {
           progCounts.set(pid, { programmeName: displayName, count: 1 });
         }
+
+        const typeMap = consentedProgsByType[docType];
+        const existingType = typeMap.get(pid);
+        if (existingType) {
+          existingType.count += 1;
+        } else {
+          typeMap.set(pid, { programmeName: displayName, count: 1 });
+        }
       });
     }
+
+    // Aggregate per-type DailyStats telemetry (zero PII)
+    const startsByType: Record<AssessmentType, number> = { quick: 0, detailed: 0 };
+    const completesByType: Record<AssessmentType, number> = { quick: 0, detailed: 0 };
+    const durationSumByType: Record<AssessmentType, number> = { quick: 0, detailed: 0 };
+    const durationCountByType: Record<AssessmentType, number> = { quick: 0, detailed: 0 };
+    const dropOffMaps: Record<AssessmentType, Map<string, number>> = {
+      quick: new Map(),
+      detailed: new Map(),
+    };
+    const dailyProgsByType: Record<
+      AssessmentType,
+      Map<string, { programmeName: string; count: number }>
+    > = {
+      quick: new Map(),
+      detailed: new Map(),
+    };
+    let upgradeCountFromStats = 0;
+
+    for (const day of dailyStats) {
+      startsByType.quick += day.byAssessmentTypeStarted?.quick ?? 0;
+      startsByType.detailed += day.byAssessmentTypeStarted?.detailed ?? 0;
+      completesByType.quick += day.byAssessmentTypeCompleted?.quick ?? 0;
+      completesByType.detailed += day.byAssessmentTypeCompleted?.detailed ?? 0;
+      durationSumByType.quick += day.byAssessmentDurationSecondsSum?.quick ?? 0;
+      durationSumByType.detailed += day.byAssessmentDurationSecondsSum?.detailed ?? 0;
+      durationCountByType.quick += day.byAssessmentDurationCount?.quick ?? 0;
+      durationCountByType.detailed += day.byAssessmentDurationCount?.detailed ?? 0;
+      upgradeCountFromStats += day.totals?.assessment_upgraded_from_quick ?? 0;
+
+      for (const [k, count] of Object.entries(day.byAssessmentTypeAbandonedStage ?? {})) {
+        const idx = k.indexOf('__');
+        if (idx <= 0) continue;
+        const typeKey = k.slice(0, idx);
+        const stageKey = k.slice(idx + 2);
+        if (typeKey === 'quick' || typeKey === 'detailed') {
+          dropOffMaps[typeKey].set(
+            stageKey,
+            (dropOffMaps[typeKey].get(stageKey) ?? 0) + count,
+          );
+        }
+      }
+
+      for (const [k, count] of Object.entries(day.byRecommendedProgrammeByType ?? {})) {
+        const idx = k.indexOf('__');
+        if (idx <= 0) continue;
+        const typeKey = k.slice(0, idx);
+        const progKey = k.slice(idx + 2);
+        if (typeKey === 'quick' || typeKey === 'detailed') {
+          const resolved = resolveCatalogProgrammeByKey(progKey);
+          const targetMap = dailyProgsByType[typeKey];
+          const existing = targetMap.get(resolved.programmeId);
+          if (existing) {
+            existing.count += count;
+          } else {
+            targetMap.set(resolved.programmeId, {
+              programmeName: resolved.programmeName,
+              count,
+            });
+          }
+        }
+      }
+    }
+
+    const buildTypeMetrics = (typeKey: AssessmentType): StaffAssessmentTypeMetrics => {
+      const started = startsByType[typeKey];
+      const completed = completesByType[typeKey];
+      const completionRatePercent =
+        started > 0 ? Math.min(100, Math.round((completed / started) * 100)) : null;
+      const durCnt = durationCountByType[typeKey];
+      const avgDurationSeconds =
+        durCnt > 0 ? Math.round(durationSumByType[typeKey] / durCnt) : null;
+      const dropOffByStage = Array.from(dropOffMaps[typeKey].entries())
+        .map(([stage, count]) => ({ stage, count }))
+        .sort((a, b) => b.count - a.count || a.stage.localeCompare(b.stage));
+
+      const sourceProgs =
+        dailyProgsByType[typeKey].size > 0
+          ? dailyProgsByType[typeKey]
+          : consentedProgsByType[typeKey];
+      const mostRecommendedForType = Array.from(sourceProgs.entries())
+        .map(([programmeId, info]) => ({
+          programmeId,
+          programmeName: info.programmeName,
+          count: info.count,
+        }))
+        .sort((a, b) => b.count - a.count || a.programmeName.localeCompare(b.programmeName))
+        .slice(0, 5);
+
+      return {
+        startedCount: started,
+        completedCount: completed,
+        completionRatePercent,
+        avgDurationSeconds,
+        dropOffByStage,
+        mostRecommendedProgrammes: mostRecommendedForType,
+      };
+    };
+
+    const quickMetrics = buildTypeMetrics('quick');
+    const detailedMetrics = buildTypeMetrics('detailed');
+
+    const upgradeCountFromDocs = docs.filter((d) => Boolean(d.upgradedFromQuick)).length;
+    const quickToDetailedUpgradeCount = Math.max(upgradeCountFromStats, upgradeCountFromDocs);
+    const quickDenominator = Math.max(
+      quickMetrics.completedCount,
+      docs.filter((d) => d.assessmentType === 'quick').length,
+    );
+    const quickToDetailedSharePercent =
+      quickDenominator > 0
+        ? Math.min(100, Math.round((quickToDetailedUpgradeCount / quickDenominator) * 100))
+        : null;
 
     const mostRecommendedProgrammes = Array.from(progCounts.entries())
       .map(([programmeId, info]) => ({
@@ -618,27 +880,67 @@ export async function fetchConsentedAssessmentInsights(
       .sort((a, b) => b.count - a.count || a.programmeName.localeCompare(b.programmeName))
       .slice(0, 6);
 
-    const recentConsentedSummaries = [...docs]
-      .sort((a, b) =>
+    // Per-user precedence: if same signed-in user has both Quick and Detailed, Detailed is shown as primary
+    const byUserDocs = new Map<string, CareerAssessmentSavedDoc[]>();
+    for (const d of docs) {
+      const groupKey = d.userId || d.id;
+      const list = byUserDocs.get(groupKey) ?? [];
+      list.push(d);
+      byUserDocs.set(groupKey, list);
+    }
+
+    const prioritizedDocs: Array<{ doc: CareerAssessmentSavedDoc; hasQuickAlso: boolean }> = [];
+    for (const userDocs of byUserDocs.values()) {
+      const sortedUserDocs = [...userDocs].sort((a, b) =>
         String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || '')),
+      );
+      const latestDetailed = sortedUserDocs.find(
+        (d) => (d.assessmentType ?? 'detailed') === 'detailed',
+      );
+      const hasQuick = sortedUserDocs.some((d) => d.assessmentType === 'quick');
+      const primaryDoc = latestDetailed ?? sortedUserDocs[0];
+      if (primaryDoc) {
+        prioritizedDocs.push({
+          doc: primaryDoc,
+          hasQuickAlso: Boolean(latestDetailed && hasQuick),
+        });
+      }
+    }
+
+    const recentConsentedSummaries = prioritizedDocs
+      .sort((a, b) =>
+        String(b.doc.createdAtIso || '').localeCompare(String(a.doc.createdAtIso || '')),
       )
       .slice(0, 12)
-      .map((d) => ({
-        id: d.id,
-        firstName: d.firstName || 'Student',
-        level: d.level,
-        interestTrack: d.interestTrack,
-        topProgrammeNames:
-          d.topProgrammeNames && d.topProgrammeNames.length > 0
-            ? d.topProgrammeNames
-            : d.recommendedProgrammeIds,
-        scholarshipNeed: Boolean(d.futurePlan?.scholarshipNeed),
-        hostelNeed: Boolean(d.futurePlan?.hostelNeed),
-        createdAtIso: d.createdAtIso || '',
-      }));
+      .map(({ doc: d, hasQuickAlso }) => {
+        const aType: AssessmentType = d.assessmentType === 'quick' ? 'quick' : 'detailed';
+        const statusLabel: AssessmentStatusLabel =
+          d.statusLabel === 'Indicative' || aType === 'quick' ? 'Indicative' : 'Detailed';
+        return {
+          id: d.id,
+          firstName: d.firstName || 'Student',
+          level: d.level,
+          assessmentType: aType,
+          statusLabel,
+          interestTrack: d.interestTrack,
+          topProgrammeNames:
+            d.topProgrammeNames && d.topProgrammeNames.length > 0
+              ? d.topProgrammeNames
+              : d.recommendedProgrammeIds,
+          scholarshipNeed: Boolean(d.futurePlan?.scholarshipNeed),
+          hostelNeed: Boolean(d.futurePlan?.hostelNeed),
+          createdAtIso: d.createdAtIso || '',
+          ...(hasQuickAlso ? { hasQuickAlso: true } : {}),
+        };
+      });
 
-    const startedCount = analyticsCounts?.assessmentStarted ?? 0;
-    const completedCount = analyticsCounts?.assessmentCompleted ?? 0;
+    const dailyTotalStarted = quickMetrics.startedCount + detailedMetrics.startedCount;
+    const dailyTotalCompleted = quickMetrics.completedCount + detailedMetrics.completedCount;
+    const startedCount = Math.max(analyticsCounts?.assessmentStarted ?? 0, dailyTotalStarted);
+    const completedCount = Math.max(
+      analyticsCounts?.assessmentCompleted ?? 0,
+      dailyTotalCompleted,
+    );
     const completionRatePercent =
       startedCount > 0
         ? Math.min(100, Math.round((completedCount / startedCount) * 100))
@@ -649,6 +951,12 @@ export async function fetchConsentedAssessmentInsights(
       startedCount,
       completedCount,
       completionRatePercent,
+      quickToDetailedUpgradeCount,
+      quickToDetailedSharePercent,
+      byType: {
+        quick: quickMetrics,
+        detailed: detailedMetrics,
+      },
       mostRecommendedProgrammes,
       recentConsentedSummaries,
     };
@@ -661,6 +969,9 @@ export async function createParentShareLink(params: {
   ownerUserId: string | null;
   firstName: string;
   level: 'UG' | 'PG';
+  assessmentType: AssessmentType;
+  statusLabel: AssessmentStatusLabel;
+  indicativeNote?: string;
   aptitudeByArea: Array<{ area: string; label: string; percent: number }>;
   interestProfile: Array<{ dimension: string; percent: number }>;
   workStyleIndicators: Array<{ style: string; label: string; level: string }>;
@@ -676,6 +987,7 @@ export async function createParentShareLink(params: {
   const expiresAtMs = nowMs + 7 * 24 * 60 * 60 * 1000;
   const createdAtIso = new Date(nowMs).toISOString();
   const expiresAtIso = new Date(expiresAtMs).toISOString();
+  const isQuick = params.assessmentType === 'quick';
 
   let revokeKey: string | null = null;
   if (!params.ownerUserId) {
@@ -695,15 +1007,25 @@ export async function createParentShareLink(params: {
     }
   }
 
-  const shareDoc = {
+  const sanitizedRecommendations: ParentShareProgrammeSummary[] = params.topRecommendations
+    .slice(0, 3)
+    .map((rec) => {
+      const { matchPercentage, ...rest } = rec;
+      return isQuick ? rest : { ...rest, ...(typeof matchPercentage === 'number' ? { matchPercentage } : {}) };
+    });
+
+  const shareDoc: Record<string, unknown> = {
     shareId,
     ownerUserId: params.ownerUserId,
     firstName: (params.firstName.trim() || 'Student').slice(0, 80),
     level: params.level,
-    aptitudeByArea: params.aptitudeByArea.slice(0, 4),
-    interestProfile: params.interestProfile.slice(0, 4),
+    assessmentType: params.assessmentType,
+    statusLabel: params.statusLabel,
+    ...(params.indicativeNote ? { indicativeNote: params.indicativeNote.slice(0, 160) } : {}),
+    aptitudeByArea: isQuick ? [] : params.aptitudeByArea.slice(0, 4),
+    interestProfile: isQuick ? [] : params.interestProfile.slice(0, 4),
     workStyleIndicators: params.workStyleIndicators.slice(0, 4),
-    topRecommendations: params.topRecommendations.slice(0, 3),
+    topRecommendations: sanitizedRecommendations,
     revoked: false,
     createdAtIso,
     expiresAtIso,
@@ -779,6 +1101,8 @@ export async function createEscalationInFirestore(params: {
   query: string;
   situation?: string;
   category?: string;
+  assessmentType?: AssessmentType;
+  assessmentStatus?: AssessmentStatusLabel;
   webhookSent: boolean;
 }): Promise<EscalationRecord> {
   const cleanName = params.name.trim().slice(0, 120);
@@ -788,6 +1112,14 @@ export async function createEscalationInFirestore(params: {
   const cleanQuery = params.query.trim().slice(0, 1000);
   const cleanSituation = params.situation?.trim().slice(0, 260) || '';
   const cleanCategory = params.category?.trim().slice(0, 80) || '';
+  const cleanAssessmentType =
+    params.assessmentType === 'quick' || params.assessmentType === 'detailed'
+      ? params.assessmentType
+      : undefined;
+  const cleanAssessmentStatus =
+    params.assessmentStatus === 'Indicative' || params.assessmentStatus === 'Detailed'
+      ? params.assessmentStatus
+      : undefined;
 
   if (!cleanName || cleanPhone.length < 10 || !cleanQuery) {
     throw new Error('Valid name, 10-digit phone number, and query are required.');
@@ -818,6 +1150,8 @@ export async function createEscalationInFirestore(params: {
   };
   if (cleanSituation) firestoreDoc.situation = cleanSituation;
   if (cleanCategory) firestoreDoc.category = cleanCategory;
+  if (cleanAssessmentType) firestoreDoc.assessmentType = cleanAssessmentType;
+  if (cleanAssessmentStatus) firestoreDoc.assessmentStatus = cleanAssessmentStatus;
 
   try {
     await setDoc(doc(db, 'escalations', id), firestoreDoc);
@@ -838,6 +1172,8 @@ export async function createEscalationInFirestore(params: {
     query: cleanQuery,
     ...(cleanSituation ? { situation: cleanSituation } : {}),
     ...(cleanCategory ? { category: cleanCategory } : {}),
+    ...(cleanAssessmentType ? { assessmentType: cleanAssessmentType } : {}),
+    ...(cleanAssessmentStatus ? { assessmentStatus: cleanAssessmentStatus } : {}),
     createdAt: createdAtIso,
     status: 'Pending',
     webhookSent: Boolean(params.webhookSent),
@@ -1004,6 +1340,8 @@ export async function deleteMyAccountAndData(uid: string): Promise<void> {
       'krmu_helpdesk_messages_v1',
       'krmu_helpdesk_escalations_v1',
       GUEST_ASSESSMENT_DRAFT_KEY,
+      ASSESSMENT_HISTORY_LOCAL_KEY,
+      `${ASSESSMENT_HISTORY_LOCAL_KEY}_${uid}`,
       PARENT_SHARE_LOCAL_KEYS,
       STUDENT_LINK_CACHE_KEY,
       STUDENT_TICKETS_CACHE_KEY,
@@ -1266,32 +1604,33 @@ export async function unlinkStudentAccount(
     }
   }
 
-  const tasks: Promise<unknown>[] = [
-    deleteDoc(doc(db, 'student_links', targetUid)).catch(() => {}),
-    updateDoc(doc(db, 'users', targetUid), {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'student_links', targetUid));
+    batch.update(doc(db, 'users', targetUid), {
       portalUnlocked: false,
       enrolledRollNumber: null,
       portalUnlockedAtIso: null,
       updatedAt: serverTimestamp(),
-    }).catch(() => {}),
-    updateDoc(doc(db, 'enrollments', targetUid), {
+    });
+    batch.update(doc(db, 'enrollments', targetUid), {
       verified: false,
       updatedAt: serverTimestamp(),
-    }).catch(() => {}),
-  ];
+    });
 
-  if (rollNumber && !rollNumber.startsWith('DEMO-')) {
-    tasks.push(
-      updateDoc(doc(db, 'roster', rollNumber), {
+    if (rollNumber && !rollNumber.startsWith('DEMO-')) {
+      batch.update(doc(db, 'roster', rollNumber), {
         linkedUid: null,
         linkedEmail: null,
         linkedAtIso: null,
         updatedAt: serverTimestamp(),
-      }).catch(() => {}),
-    );
-  }
+      });
+    }
 
-  await Promise.all(tasks);
+    await batch.commit();
+  } catch {
+    // Ignore cleanup errors during unlink
+  }
 }
 
 export async function loadOwnStudentRecord(
@@ -1792,29 +2131,29 @@ async function sendRollNumberEmailDirectViaGmailApi(params: {
   const cleanRoll = sanitizeMailHeader(params.numericRollNumber);
   const cleanRef = sanitizeMailHeader(params.receiptRef);
 
-  const subject = `${params.isResend ? '[Resent] ' : ''}KRMU Roll Number & Portal Unlock Code (Demo-grade verification): ${cleanRoll}`;
+  const subject = `${params.isResend ? '[Resent] ' : ''}KRMU Roll or Admission Number (Demo-grade verification): ${cleanRoll}`;
 
   const bodyLines = [
     `Hello ${cleanName},`,
     '',
     params.isResend
-      ? 'Here is your freshly generated KRMU numeric roll number & portal unlock code (Demo-grade verification, valid for 24 hours):'
+      ? 'Here is your freshly generated KRMU roll or admission number (Demo-grade verification, valid for 24 hours):'
       : 'Your course selection and demo fee confirmation at K.R. Mangalam University (KRMU Campus Platform · Demo-grade verification) are complete.',
     '',
     '====================================================',
-    `NUMERIC ROLL NUMBER / UNLOCK CODE: ${cleanRoll}`,
+    `ROLL OR ADMISSION NUMBER: ${cleanRoll}`,
     '====================================================',
     '',
-    'Demo Fee Summary (Demo-grade verification · No real payment):',
+    'Demo Fee Summary (Demo-grade verification · Demo fee. No real payment.):',
     `- Selected Programme: ${cleanProgramme}`,
     `- Reference Annual Fee: ${formattedFee}`,
     `- Demo Reference ID: ${cleanRef}`,
     `- Verified Account Email: ${toEmail}`,
     '',
-    'How to unlock Student Dashboard & Campus Community:',
-    '1. Return to the KRMU Campus Platform Hub.',
-    '2. Click Student Dashboard or Campus Community.',
-    `3. Enter your roll number (${cleanRoll}) in the unlock popup.`,
+    'How to unlock student services for admitted students:',
+    '1. Return to the KRMU Campus Platform.',
+    '2. Open "I have my roll or admission number" in your account menu or inside Admission Helpdesk.',
+    `3. Enter your roll or admission number (${cleanRoll}) and select Verify.`,
     '',
     'This code expires in 24 hours. Please confirm official admission details with the KRMU admissions office.',
     '',
@@ -1979,9 +2318,14 @@ async function resolveDemoGradePortalState(uid: string, email: string): Promise<
     role = userDoc.role;
   }
 
-  const enrolledRollNumber = link?.rollNumber || userDoc?.enrolledRollNumber || null;
+  // Demo-grade verification check: requires matching verified enrollment, link doc, and user flag
+  const linkRoll = link?.rollNumber || null;
+  const userRoll = userDoc?.enrolledRollNumber || null;
+  const enrolledRollNumber = linkRoll && userRoll && linkRoll === userRoll ? linkRoll : null;
   const portalUnlocked = Boolean(
-    enrolledRollNumber && (Boolean(link?.rollNumber) || Boolean(userDoc?.portalUnlocked)),
+    enrolledRollNumber &&
+      userDoc?.portalUnlocked === true &&
+      enrollment?.verified === true,
   );
 
   return {
@@ -2110,31 +2454,31 @@ export async function enrollInPortalCourse(
   };
 
   try {
+    const batch = writeBatch(db);
+    const enrollmentRef = doc(db, 'enrollments', user.uid);
     if (existingSnap?.exists()) {
-      await updateDoc(doc(db, 'enrollments', user.uid), {
+      batch.update(enrollmentRef, {
         ...enrollmentDoc,
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'enrollments', user.uid), {
+      batch.set(enrollmentRef, {
         ...enrollmentDoc,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `enrollments/${user.uid}`);
-  }
-
-  await Promise.all([
-    updateDoc(doc(db, 'users', user.uid), {
+    batch.update(doc(db, 'users', user.uid), {
       portalUnlocked: false,
       enrolledRollNumber: null,
       portalUnlockedAtIso: null,
       updatedAt: serverTimestamp(),
-    }).catch(() => {}),
-    deleteDoc(doc(db, 'student_links', user.uid)).catch(() => {}),
-  ]);
+    });
+    batch.delete(doc(db, 'student_links', user.uid));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `enrollments/${user.uid}`);
+  }
   writeCachedStudentLink(null);
 
   const status = buildPortalStatusSummary(user.email, enrollmentDoc, false, null, nowMs);
@@ -2383,7 +2727,8 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
     );
   }
 
-  // Demo-grade verification succeeded: persist unlock state client-side in dependency order
+  // Demo-grade verification succeeded: commit all unlock docs in one atomic batch
+  // so Firestore security rules can cross-verify getAfter() state across enrollments, users, roster, and student_links.
   const nowIso = new Date(nowMs).toISOString();
   const studentName = (user.displayName || enrollment.displayName || 'KRMU Student').slice(
     0,
@@ -2407,8 +2752,16 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
   }) as StudentRecordDoc;
 
   try {
+    const [existingRosterSnap, existingLinkSnap, existingRecordSnap] = await Promise.all([
+      getDoc(doc(db, 'roster', cleanCode)).catch(() => null),
+      getDoc(doc(db, 'student_links', user.uid)).catch(() => null),
+      getDoc(doc(db, 'student_records', cleanCode)).catch(() => null),
+    ]);
+
+    const batch = writeBatch(db);
+
     // 1. Mark enrollment verified
-    await updateDoc(doc(db, 'enrollments', user.uid), {
+    batch.update(doc(db, 'enrollments', user.uid), {
       verified: true,
       attemptsUsed: 0,
       lockedUntilIso: '',
@@ -2416,24 +2769,23 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
     });
 
     // 2. Mark user doc portalUnlocked
-    await updateDoc(doc(db, 'users', user.uid), {
+    batch.update(doc(db, 'users', user.uid), {
       portalUnlocked: true,
       enrolledRollNumber: cleanCode,
       portalUnlockedAtIso: nowIso,
       updatedAt: serverTimestamp(),
-    }).catch(() => {});
+    });
 
     // 3. Upsert roster_lookup/{rollNumber}
-    await setDoc(doc(db, 'roster_lookup', cleanCode), {
+    batch.set(doc(db, 'roster_lookup', cleanCode), {
       rollNumber: cleanCode,
       isDemo: false,
       updatedAt: serverTimestamp(),
     });
 
-    // 4. Upsert roster/{rollNumber} with linkedUid before student_records
-    const existingRosterSnap = await getDoc(doc(db, 'roster', cleanCode)).catch(() => null);
+    // 4. Upsert roster/{rollNumber} with linkedUid
     if (existingRosterSnap?.exists()) {
-      await updateDoc(doc(db, 'roster', cleanCode), {
+      batch.update(doc(db, 'roster', cleanCode), {
         name: studentName,
         programme: enrollment.selectedProgrammeName,
         batch: '2026-2030',
@@ -2444,7 +2796,7 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'roster', cleanCode), {
+      batch.set(doc(db, 'roster', cleanCode), {
         rollNumber: cleanCode,
         name: studentName,
         programme: enrollment.selectedProgrammeName,
@@ -2459,14 +2811,13 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
     }
 
     // 5. Write student_links/{uid}
-    const existingLinkSnap = await getDoc(doc(db, 'student_links', user.uid)).catch(() => null);
     if (existingLinkSnap?.exists()) {
-      await updateDoc(doc(db, 'student_links', user.uid), {
+      batch.update(doc(db, 'student_links', user.uid), {
         ...linkDoc,
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(doc(db, 'student_links', user.uid), {
+      batch.set(doc(db, 'student_links', user.uid), {
         ...linkDoc,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -2474,16 +2825,15 @@ export async function verifyPortalCode(code: string): Promise<PortalVerifyRespon
     }
 
     // 6. Ensure student_records/{rollNumber} exists
-    const existingRecordSnap = await getDoc(doc(db, 'student_records', cleanCode)).catch(
-      () => null,
-    );
     if (!existingRecordSnap?.exists()) {
-      await setDoc(doc(db, 'student_records', cleanCode), {
+      batch.set(doc(db, 'student_records', cleanCode), {
         ...builtRecord,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `student_links/${user.uid}`);
   }

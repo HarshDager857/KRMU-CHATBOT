@@ -31,9 +31,13 @@ import { trackDailyStat } from '../utils/dailyStatsClient';
 import {
   ASSESSMENT_REPORT_SOURCES,
   GROUNDED_SCHOLARSHIP_NOTE,
-  REPORT_RESULT_DISCLAIMER,
   type AssessmentNarrativePayload,
 } from '../assessment/narrativeValidation';
+import {
+  ASSESSMENT_GUIDANCE_DISCLAIMER,
+  QUICK_INDICATIVE_LABEL,
+  QUICK_UPGRADE_BANNER,
+} from '../assessment/questions';
 import type { CareerFitAssessmentResult } from '../assessment/scoring';
 import { GOOGLE_SHEET_WEBHOOK_URL, HELPLINE_NUMBER } from '../config/helpdeskConfig';
 import type {
@@ -64,6 +68,9 @@ interface AssessmentReportViewProps {
   savingFirestore: boolean;
   savedDocId: string | null;
   saveError: string | null;
+  primaryNotice?: string | null;
+  upgradedFromQuick?: boolean;
+  onContinueToDetailed?: () => void;
   onRequestSignIn: () => void;
   onRetake: () => void;
   onAskKavyaAboutProgramme: (question: string) => void;
@@ -104,11 +111,15 @@ export function AssessmentReportView({
   savingFirestore,
   savedDocId,
   saveError,
+  primaryNotice,
+  upgradedFromQuick = false,
+  onContinueToDetailed,
   onRequestSignIn,
   onRetake,
   onAskKavyaAboutProgramme,
   onOpenEligibilityWithIds,
 }: AssessmentReportViewProps) {
+  const isQuick = result.assessmentType === 'quick';
   const [expandedBreakdownId, setExpandedBreakdownId] = useState<string | null>(
     result.topRecommendations[0]?.programmeId ?? null,
   );
@@ -351,15 +362,22 @@ export function AssessmentReportView({
         ownerUserId: signedInUser?.uid ?? null,
         firstName: firstName.trim() || 'Student',
         level: result.level,
-        aptitudeByArea: result.aptitudeByArea.map((a) => ({
-          area: a.area,
-          label: a.label,
-          percent: a.percent,
-        })),
-        interestProfile: result.interestProfile.map((i) => ({
-          dimension: i.dimension,
-          percent: i.percent,
-        })),
+        assessmentType: result.assessmentType,
+        statusLabel: result.statusLabel,
+        indicativeNote: isQuick ? QUICK_INDICATIVE_LABEL : undefined,
+        aptitudeByArea: isQuick
+          ? []
+          : result.aptitudeByArea.map((a) => ({
+              area: a.area,
+              label: a.label,
+              percent: a.percent,
+            })),
+        interestProfile: isQuick
+          ? []
+          : result.interestProfile.map((i) => ({
+              dimension: i.dimension,
+              percent: i.percent,
+            })),
         workStyleIndicators: result.workStyleIndicators.map((w) => ({
           style: w.style,
           label: w.label,
@@ -372,9 +390,12 @@ export function AssessmentReportView({
           degreeLevel: r.degreeLevel,
           duration: r.duration,
           feePerYearDisplay: r.feePerYearDisplay,
-          matchPercentage: r.matchPercentage,
+          fitLevel: r.fitLevel,
+          ...(isQuick || typeof r.matchPercentage !== 'number'
+            ? {}
+            : { matchPercentage: r.matchPercentage }),
           eligibilityStatus: r.eligibilityStatus,
-          reasons: r.breakdown.contributingFactors.slice(0, 3),
+          reasons: isQuick ? [r.oneLineReason] : r.breakdown.contributingFactors.slice(0, 3),
         })),
       });
 
@@ -443,16 +464,27 @@ export function AssessmentReportView({
     const cleanName = (firstName.trim() || 'Student').slice(0, 120);
     const topProg = result.topRecommendations[0]?.programmeName || 'Career-Fit Guidance';
 
-    const compactSummary = [
-      `Career-Fit Report (${result.level})`,
-      `Aptitude: ${result.aptitudeByArea.map((a) => `${a.area}:${a.percent}%`).join(', ')}`,
-      `Top Interests: ${result.topInterestDimensions.join(' & ')}`,
-      `Top Matches: ${result.topRecommendations
-        .map((r) => `${r.programmeName} (${r.matchPercentage}%, ${r.eligibilityStatus})`)
-        .join('; ')}`,
-      `Plan: Budget=${BUDGET_LABELS[futurePlan.budget]}, Scholarship=${futurePlan.scholarshipNeed ? 'Yes' : 'No'}, Hostel=${futurePlan.hostelNeed ? 'Yes' : 'No'}`,
-      counsellorNote.trim() ? `Student note: ${counsellorNote.trim()}` : '',
-    ]
+    const compactSummary = (
+      isQuick
+        ? [
+            `Quick Career-Fit Summary (${result.level}, Indicative)`,
+            `Top Matches: ${result.topRecommendations
+              .map((r) => `${r.programmeName} (${r.fitLevel}, ${r.eligibilityStatus})`)
+              .join('; ')}`,
+            `Plan: Budget=${BUDGET_LABELS[futurePlan.budget]}, Scholarship=${futurePlan.scholarshipNeed ? 'Yes' : 'No'}, Hostel=${futurePlan.hostelNeed ? 'Yes' : 'No'}`,
+            counsellorNote.trim() ? `Student note: ${counsellorNote.trim()}` : '',
+          ]
+        : [
+            `Detailed Career-Fit Report (${result.level}, Detailed)`,
+            `Aptitude: ${result.aptitudeByArea.map((a) => `${a.area}:${a.percent}%`).join(', ')}`,
+            `Top Interests: ${result.topInterestDimensions.join(' & ')}`,
+            `Top Matches: ${result.topRecommendations
+              .map((r) => `${r.programmeName} (${r.matchPercentage ?? 0}%, ${r.eligibilityStatus})`)
+              .join('; ')}`,
+            `Plan: Budget=${BUDGET_LABELS[futurePlan.budget]}, Scholarship=${futurePlan.scholarshipNeed ? 'Yes' : 'No'}, Hostel=${futurePlan.hostelNeed ? 'Yes' : 'No'}`,
+            counsellorNote.trim() ? `Student note: ${counsellorNote.trim()}` : '',
+          ]
+    )
       .filter(Boolean)
       .join(' | ')
       .slice(0, 950);
@@ -474,6 +506,8 @@ export function AssessmentReportView({
               programme: topProg,
               category: 'Career-Fit Assessment',
               situation: 'Report Counsellor Review',
+              assessmentType: result.assessmentType,
+              assessmentStatus: result.statusLabel,
               query: compactSummary,
             }),
           });
@@ -490,15 +524,21 @@ export function AssessmentReportView({
         programme: topProg,
         category: 'Career-Fit Assessment',
         situation: 'Report Counsellor Review',
+        assessmentType: result.assessmentType,
+        assessmentStatus: result.statusLabel,
         query: compactSummary,
         webhookSent,
       });
 
       void logAnalyticsEvent('escalation_created', {
         module: 'career_assessment',
+        assessmentType: result.assessmentType,
         label: 'report_counsellor',
       });
-      trackDailyStat('report_shared', { action: 'counsellor_share' });
+      trackDailyStat('report_shared', {
+        action: 'counsellor_share',
+        assessmentType: result.assessmentType,
+      });
       setCounsellorSubmitted(true);
     } catch {
       setCounsellorError(
@@ -517,18 +557,44 @@ export function AssessmentReportView({
         className="print-avoid-break flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200 print:border-amber-400 print:bg-amber-50 print:text-slate-900"
       >
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
-        <span>{REPORT_RESULT_DISCLAIMER}</span>
+        <span>{ASSESSMENT_GUIDANCE_DISCLAIMER}</span>
       </div>
+
+      {primaryNotice && (
+        <div
+          role="status"
+          className="print:hidden flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-medium text-sky-950 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-100"
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+          <span>{primaryNotice}</span>
+        </div>
+      )}
 
       {/* Report Cover / Summary Header */}
       <div className="print-avoid-break rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 dark:border-slate-700 dark:bg-slate-800/40 print:border-slate-300 print:bg-white">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-krmu-navy dark:text-krmu-gold">
-              K.R. Mangalam University · Personalised Guidance Report
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-krmu-navy dark:text-krmu-gold">
+                K.R. Mangalam University · {isQuick ? 'Quick Assessment Summary' : 'Detailed Guidance Report'}
+              </p>
+              <span
+                className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                  isQuick
+                    ? 'border border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-200'
+                    : 'border border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200'
+                }`}
+              >
+                {isQuick ? 'Quick · Indicative' : 'Detailed'}
+              </span>
+              {upgradedFromQuick && !isQuick && (
+                <span className="rounded-md border border-krmu-gold/50 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  Upgraded from Quick
+                </span>
+              )}
+            </div>
             <h3 className="mt-0.5 font-display text-lg font-bold text-slate-900 dark:text-white print:text-slate-900">
-              {firstName.trim() || 'Student'}&apos;s Career-Fit Profile ({result.level})
+              {firstName.trim() || 'Student'}&apos;s Career-Fit {isQuick ? 'Summary' : 'Profile'} ({result.level})
             </h3>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 print:text-slate-700">
               Preferred City: {futurePlan.preferredCity || 'Any'} · Budget:{' '}
@@ -541,6 +607,12 @@ export function AssessmentReportView({
             Generated {new Date().toLocaleDateString('en-IN')}
           </span>
         </div>
+
+        {isQuick && (
+          <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs font-semibold text-sky-950 dark:border-sky-800/70 dark:bg-sky-950/40 dark:text-sky-100">
+            {QUICK_INDICATIVE_LABEL}
+          </div>
+        )}
 
         {/* Account Save Status (hidden when printing) */}
         <div className="mt-3 print:hidden">
@@ -830,165 +902,34 @@ export function AssessmentReportView({
         )}
       </div>
 
-      {/* SECTION 1: Strengths & Aptitude Bar Chart (Page 1) */}
-      <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
-            <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900">
-              1. Your Key Strengths
-            </h4>
-          </div>
-          {narrativeLoading && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 print:hidden">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              Personalising insights...
-            </span>
-          )}
-        </div>
-
-        <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-200 print:text-slate-800">
-          {displayedStrengths.map((str, i) => (
-            <li key={i} className="flex items-start gap-2">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-krmu-gold" />
-              <span>{str}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {/* Aptitude Bar Chart + Interest Profile Chart */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {/* Aptitude Bar Chart */}
-        <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300">
-          <div className="mb-3 flex items-center gap-2">
-            <BarChart3 className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
-            <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900">
-              2. Aptitude Bar Chart
-            </h4>
-          </div>
-          <div className="space-y-3" role="img" aria-label="Aptitude scores bar chart">
-            {result.aptitudeByArea.map((area) => (
-              <div key={area.area} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-200 print:text-slate-800">
-                    {area.label}
-                  </span>
-                  <span className="font-mono font-bold text-krmu-navy tabular-nums dark:text-krmu-gold">
-                    {area.percent}% ({area.correct}/{area.total})
-                  </span>
-                </div>
-                <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800 print:bg-slate-200">
-                  <div
-                    className="h-full rounded-full bg-krmu-navy dark:bg-krmu-gold print:bg-krmu-navy"
-                    style={{ width: `${Math.max(4, area.percent)}%` }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Interest Profile Chart */}
-        <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300">
-          <div className="mb-3 flex items-center gap-2">
-            <Compass className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
-            <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900">
-              3. Interest Profile Chart
-            </h4>
-          </div>
-          <div className="space-y-3" role="img" aria-label="Interest profile bar chart">
-            {result.interestProfile.map((item) => (
-              <div key={item.dimension} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-200 print:text-slate-800">
-                    {item.dimension}
-                  </span>
-                  <span className="font-mono font-bold text-slate-800 tabular-nums dark:text-slate-100">
-                    {item.percent}% ({item.rawCount}/{item.appearances})
-                  </span>
-                </div>
-                <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800 print:bg-slate-200">
-                  <div
-                    className="h-full rounded-full bg-amber-600 dark:bg-amber-400 print:bg-amber-600"
-                    style={{ width: `${Math.max(4, item.percent)}%` }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-          <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
-            Work preferences: <span className="capitalize">{result.preferenceProfile.creativeVsStructured}</span> ·{' '}
-            <span className="capitalize">{result.preferenceProfile.leaderVsSpecialist}</span>
-          </p>
-        </div>
-      </div>
-
-      {/* Work-style Indicators */}
-      <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300">
-        <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900 mb-2.5">
-          4. Work-style Indicators (Qualitative — No Total Score)
-        </h4>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {result.workStyleIndicators.map((ws) => (
-            <div
-              key={ws.style}
-              className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-800/40 print:bg-white"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-900 dark:text-white print:text-slate-900">
-                  {ws.label}
-                </span>
-                <span
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                    ws.level === 'high'
-                      ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-200'
-                      : ws.level === 'medium'
-                        ? 'bg-sky-100 text-sky-900 dark:bg-sky-900/60 dark:text-sky-200'
-                        : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  {ws.level}
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300 print:text-slate-700">
-                {ws.description}
-              </p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Page break hint before Top 3 Programmes for clean 2-3 page PDF */}
-      <div className="print-page-break space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <GraduationCap className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
-            <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900">
-              5. Top 3 Eligible Programme Recommendations
-            </h4>
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              onOpenEligibilityWithIds(
-                result.topRecommendations.map((r) => r.programmeId),
-              )
-            }
-            className="print:hidden text-xs font-semibold text-krmu-navy underline underline-offset-2 dark:text-krmu-gold"
-          >
-            Open in Eligibility Checker
-          </button>
-        </div>
-
+      {isQuick ? (
+        /* STRICT ONE-PAGE QUICK SUMMARY (NO EXACT PERCENTAGES) */
         <div className="space-y-4">
-          {result.topRecommendations.map((rec, index) => {
-            const progNar = narrativeByProgId.get(rec.programmeId);
-            const showBreakdown = expandedBreakdownId === rec.programmeId;
-            return (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <GraduationCap className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
+              <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900">
+                Top 3 Programme Recommendations (Indicative)
+              </h4>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenEligibilityWithIds(
+                  result.topRecommendations.map((r) => r.programmeId),
+                )
+              }
+              className="print:hidden text-xs font-semibold text-krmu-navy underline underline-offset-2 dark:text-krmu-gold"
+            >
+              Open in Eligibility Checker
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            {result.topRecommendations.slice(0, 3).map((rec, index) => (
               <div
                 key={rec.programmeId}
-                className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-700 dark:bg-slate-900 print:border-slate-300 space-y-3"
+                className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 print:border-slate-300 space-y-2.5"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
@@ -1006,22 +947,24 @@ export function AssessmentReportView({
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 print:text-slate-900">
                       2026-27 Fee: {rec.feePerYearDisplay}{' '}
                       <span className="font-normal text-slate-500 dark:text-slate-400">
-                        (Confirm with admissions; fees subject to revision)
+                        (confirm with admissions)
                       </span>
                     </p>
                   </div>
 
-                  <div className="text-right">
-                    <span className="font-display text-xl font-extrabold text-krmu-navy tabular-nums dark:text-krmu-gold">
-                      {rec.matchPercentage}%
-                    </span>
-                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                      Match
-                    </span>
-                  </div>
+                  <span
+                    className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                      rec.fitLevel === 'Strong fit'
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200'
+                        : rec.fitLevel === 'Good fit'
+                          ? 'border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-700 dark:bg-sky-950/50 dark:text-sky-200'
+                          : 'border-slate-300 bg-slate-100 text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    {rec.fitLevel}
+                  </span>
                 </div>
 
-                {/* Eligibility Result Badge & Reasons */}
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`rounded-md border px-2.5 py-0.5 text-[11px] font-semibold ${getEligibilityBadgeClasses(rec.eligibilityStatus)}`}
@@ -1035,54 +978,8 @@ export function AssessmentReportView({
                   </p>
                 )}
 
-                {/* Validated AI Narrative OR Deterministic Reasons */}
-                {progNar ? (
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-700 dark:bg-slate-800/40 print:bg-slate-50">
-                    <div>
-                      <p className="font-bold text-krmu-navy dark:text-krmu-gold mb-1">
-                        Why it fits (Guidance)
-                      </p>
-                      <p className="leading-relaxed text-slate-700 dark:text-slate-200 print:text-slate-800">
-                        {progNar.whyItFits}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="font-bold text-slate-800 dark:text-slate-100 mb-1">
-                        What to work on
-                      </p>
-                      <p className="leading-relaxed text-slate-700 dark:text-slate-200 print:text-slate-800">
-                        {progNar.whatToWorkOn}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs dark:border-slate-700 dark:bg-slate-800/40 print:bg-slate-50">
-                    <p className="font-semibold text-slate-800 dark:text-slate-100 mb-1">
-                      Match Reasons
-                    </p>
-                    <ul className="space-y-1 text-[11px] text-slate-700 dark:text-slate-300">
-                      {rec.breakdown.contributingFactors.map((factor, i) => (
-                        <li key={i} className="flex items-start gap-1.5">
-                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-krmu-gold" />
-                          <span>{factor}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* Breakdown Toggle & Ask Kavya */}
-                <div className="print:hidden flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedBreakdownId(showBreakdown ? null : rec.programmeId)
-                    }
-                    className="text-[11px] font-semibold text-krmu-navy underline underline-offset-2 dark:text-krmu-gold"
-                  >
-                    {showBreakdown ? 'Hide score breakdown' : 'View score weights (50/30/20)'}
-                  </button>
-
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800/40">
+                  <p className="text-slate-700 dark:text-slate-200">{rec.oneLineReason}</p>
                   <button
                     type="button"
                     onClick={() =>
@@ -1090,189 +987,541 @@ export function AssessmentReportView({
                         `Tell me about ${rec.programmeName} eligibility, 2026-27 fees, and admission process.`,
                       )
                     }
-                    className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100"
+                    className="print:hidden inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-krmu-navy border border-slate-200 hover:bg-slate-100 dark:bg-slate-900 dark:text-krmu-gold dark:border-slate-700"
                   >
                     <span>Ask Kavya</span>
                     <ArrowRight className="h-3 w-3" />
                   </button>
                 </div>
-
-                {showBreakdown && (
-                  <div className="print:hidden rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 space-y-1">
-                    <p>
-                      Aptitude 50%: {rec.breakdown.aptitudeFitPercent}% ({rec.breakdown.aptitudeWeightedContribution}/50) · Interest 30%: {rec.breakdown.interestFitPercent}% ({rec.breakdown.interestWeightedContribution}/30) · Preferences &amp; Goal 20%: {rec.breakdown.goalPreferenceFitPercent}% ({rec.breakdown.goalPreferenceWeightedContribution}/20)
-                    </p>
-                  </div>
-                )}
               </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* SECTION 6: Next Steps, Grounded Scholarship Note & Official Sources (Page 3) */}
-      <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300 space-y-4">
-        {narrative?.nextSteps && narrative.nextSteps.length > 0 && (
-          <div>
-            <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900 mb-2">
-              6. Recommended Next Steps
-            </h4>
-            <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-200 print:text-slate-800">
-              {narrative.nextSteps.map((step, i) => (
-                <li key={i} className="flex items-start gap-2">
-                  <span className="font-mono text-[11px] font-bold text-krmu-navy dark:text-krmu-gold">
-                    {i + 1}.
-                  </span>
-                  <span>{step}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs dark:border-amber-800/60 dark:bg-amber-950/30 print:bg-amber-50">
-          <div className="flex items-center gap-1.5 font-bold text-amber-950 dark:text-amber-100 mb-1">
-            <Award className="h-4 w-4 text-amber-700 dark:text-amber-300" />
-            <span>{GROUNDED_SCHOLARSHIP_NOTE.title}</span>
-          </div>
-          <p className="leading-relaxed text-amber-950/90 dark:text-amber-200 print:text-slate-800">
-            {GROUNDED_SCHOLARSHIP_NOTE.summary}
-          </p>
-          <p className="mt-1 text-[11px] font-semibold text-amber-900 dark:text-amber-300">
-            {GROUNDED_SCHOLARSHIP_NOTE.disclaimer}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-700 dark:bg-slate-800/40 print:bg-white">
-          <p className="font-bold text-slate-800 dark:text-slate-100 print:text-slate-900 mb-1.5">
-            Official KRMU Sources &amp; Verification
-          </p>
-          <ul className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300 print:text-slate-700">
-            {ASSESSMENT_REPORT_SOURCES.map((src) => (
-              <li key={src.url}>
-                {src.label}:{' '}
-                <a
-                  href={src.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-krmu-navy underline dark:text-krmu-gold"
-                >
-                  {src.url}
-                </a>
-              </li>
             ))}
-            <li>
-              Admissions Helpline: <span className="font-mono font-semibold">{HELPLINE_NUMBER}</span>
-            </li>
-          </ul>
-        </div>
-      </div>
+          </div>
 
-      {/* Flagged Ineligible Programmes (collapsible, hidden when printing if collapsed) */}
-      {result.flaggedIneligibleProgrammes.length > 0 && (
-        <div className="print:hidden rounded-xl border border-slate-200 p-4 dark:border-slate-700">
-          <button
-            type="button"
-            onClick={() => setShowIneligibleList((v) => !v)}
-            className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-700 dark:text-slate-200"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <AlertCircle className="h-4 w-4 text-rose-600" />
-              Programmes Excluded by Published Eligibility Criteria (
-              {result.flaggedIneligibleProgrammes.length})
-            </span>
-            <span>{showIneligibleList ? 'Hide' : 'Show'}</span>
-          </button>
-
-          {showIneligibleList && (
-            <ul className="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700">
-              {result.flaggedIneligibleProgrammes.map((item) => (
-                <li
-                  key={item.programmeId}
-                  className="rounded-lg bg-rose-50/70 px-3 py-2 text-xs text-rose-950 dark:bg-rose-950/30 dark:text-rose-200"
+          {/* Upgrade Banner with Continue to Detailed Assessment */}
+          <div className="print-avoid-break rounded-2xl border-2 border-krmu-navy/25 bg-gradient-to-r from-krmu-navy/5 via-sky-50 to-amber-50/60 p-4 sm:p-5 dark:border-krmu-gold/40 dark:from-slate-900 dark:via-slate-800/80 dark:to-slate-900">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wide text-krmu-navy dark:text-krmu-gold">
+                  Want deeper programme insights?
+                </p>
+                <p className="text-sm font-bold text-slate-900 dark:text-white">
+                  {QUICK_UPGRADE_BANNER}
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Your Quick Assessment answers and eligibility details are carried forward automatically, so you only answer the remaining questions.
+                </p>
+              </div>
+              {onContinueToDetailed && (
+                <button
+                  type="button"
+                  onClick={onContinueToDetailed}
+                  className="print:hidden inline-flex shrink-0 min-h-[42px] items-center justify-center gap-2 rounded-xl bg-krmu-navy px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-krmu-navy-light dark:bg-krmu-gold dark:text-slate-950"
                 >
-                  <span className="font-semibold">{item.programmeName}</span>{' '}
-                  <span className="text-[11px] opacity-80">
-                    (Profile match {item.matchPercentage}% — Excluded):{' '}
-                  </span>
-                  <span className="text-[11px]">{item.eligibilityReasons.join(' ')}</span>
+                  <span>Continue to Detailed Assessment</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Excluded programmes notice (No % shown) */}
+          {result.flaggedIneligibleProgrammes.length > 0 && (
+            <div className="print:hidden rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setShowIneligibleList((v) => !v)}
+                className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertCircle className="h-4 w-4 text-rose-600" />
+                  Programmes Excluded by Published Eligibility Criteria (
+                  {result.flaggedIneligibleProgrammes.length})
+                </span>
+                <span>{showIneligibleList ? 'Hide' : 'Show'}</span>
+              </button>
+
+              {showIneligibleList && (
+                <ul className="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700">
+                  {result.flaggedIneligibleProgrammes.map((item) => (
+                    <li
+                      key={item.programmeId}
+                      className="rounded-lg bg-rose-50/70 px-3 py-2 text-xs text-rose-950 dark:bg-rose-950/30 dark:text-rose-200"
+                    >
+                      <span className="font-semibold">{item.programmeName}</span>{' '}
+                      <span className="text-[11px] opacity-80">(Excluded): </span>
+                      <span className="text-[11px]">{item.eligibilityReasons.join(' ')}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {/* Repeat Result Disclaimer at Footer */}
+          <div className="print-avoid-break flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <Info className="h-3.5 w-3.5 shrink-0" />
+              {ASSESSMENT_GUIDANCE_DISCLAIMER}
+            </span>
+
+            <button
+              type="button"
+              onClick={onRetake}
+              className="print:hidden inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Retake Quick Assessment</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* FULL 2-3 PAGE DETAILED ASSESSMENT REPORT */
+        <>
+          {/* SECTION 1: Strengths & Aptitude Bar Chart (Page 1) */}
+          <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
+                <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900">
+                  1. Your Key Strengths
+                </h4>
+              </div>
+              {narrativeLoading && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 print:hidden">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Personalising insights...
+                </span>
+              )}
+            </div>
+
+            <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-200 print:text-slate-800">
+              {displayedStrengths.map((str, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-krmu-gold" />
+                  <span>{str}</span>
                 </li>
               ))}
             </ul>
-          )}
-        </div>
-      )}
+          </div>
 
-      {/* Optional Aptitude Answer Explanations (shown only if student clicks to expand) */}
-      {aptitudeExplanations.length > 0 && (
-        <div className="print:hidden rounded-xl border border-slate-200 p-4 dark:border-slate-700">
-          <button
-            type="button"
-            aria-expanded={showAptitudeExplanations}
-            onClick={() => setShowAptitudeExplanations((v) => !v)}
-            className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-700 dark:text-slate-200"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Info className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
-              Review Aptitude Answer Explanations ({aptitudeExplanations.length})
-            </span>
-            <span>{showAptitudeExplanations ? 'Hide' : 'Show'}</span>
-          </button>
-
-          {showAptitudeExplanations && (
-            <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto border-t border-slate-200 pt-3 pr-1 chat-scroll dark:border-slate-700">
-              {aptitudeExplanations.map((item, idx) => (
-                <li
-                  key={item.questionId}
-                  className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-800/40"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-800 dark:text-slate-100">
-                      Q{idx + 1}. {item.category}{' '}
-                      <span className="font-normal capitalize text-slate-500 dark:text-slate-400">
-                        ({item.difficulty})
+          {/* Aptitude Bar Chart + Interest Profile Chart */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Aptitude Bar Chart */}
+            <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300">
+              <div className="mb-3 flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
+                <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900">
+                  2. Aptitude Bar Chart
+                </h4>
+              </div>
+              <div className="space-y-3" role="img" aria-label="Aptitude scores bar chart">
+                {result.aptitudeByArea.map((area) => (
+                  <div key={area.area} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-700 dark:text-slate-200 print:text-slate-800">
+                        {area.label}
                       </span>
+                      <span className="font-mono font-bold text-krmu-navy tabular-nums dark:text-krmu-gold">
+                        {area.percent}% ({area.correct}/{area.total})
+                      </span>
+                    </div>
+                    <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800 print:bg-slate-200">
+                      <div
+                        className="h-full rounded-full bg-krmu-navy dark:bg-krmu-gold print:bg-krmu-navy"
+                        style={{ width: `${Math.max(4, area.percent)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Interest Profile Chart */}
+            <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300">
+              <div className="mb-3 flex items-center gap-2">
+                <Compass className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
+                <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900">
+                  3. Interest Profile Chart
+                </h4>
+              </div>
+              <div className="space-y-3" role="img" aria-label="Interest profile bar chart">
+                {result.interestProfile.map((item) => (
+                  <div key={item.dimension} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-700 dark:text-slate-200 print:text-slate-800">
+                        {item.dimension}
+                      </span>
+                      <span className="font-mono font-bold text-slate-800 tabular-nums dark:text-slate-100">
+                        {item.percent}% ({item.rawCount}/{item.appearances})
+                      </span>
+                    </div>
+                    <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800 print:bg-slate-200">
+                      <div
+                        className="h-full rounded-full bg-amber-600 dark:bg-amber-400 print:bg-amber-600"
+                        style={{ width: `${Math.max(4, item.percent)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+                Work preferences: <span className="capitalize">{result.preferenceProfile.creativeVsStructured}</span> ·{' '}
+                <span className="capitalize">{result.preferenceProfile.leaderVsSpecialist}</span>
+              </p>
+            </div>
+          </div>
+
+          {/* Work-style Indicators */}
+          <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300">
+            <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900 mb-2.5">
+              4. Work-style Indicators (Qualitative — No Total Score)
+            </h4>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {result.workStyleIndicators.map((ws) => (
+                <div
+                  key={ws.style}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-800/40 print:bg-white"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white print:text-slate-900">
+                      {ws.label}
                     </span>
                     <span
-                      className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
-                        item.isCorrect
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                        ws.level === 'high'
                           ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-200'
-                          : 'bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200'
+                          : ws.level === 'medium'
+                            ? 'bg-sky-100 text-sky-900 dark:bg-sky-900/60 dark:text-sky-200'
+                            : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
                       }`}
                     >
-                      {item.isCorrect
-                        ? `Correct (${item.correctOption})`
-                        : item.selectedOption
-                          ? `Your choice: ${item.selectedOption} · Answer: ${item.correctOption}`
-                          : `Skipped · Answer: ${item.correctOption}`}
+                      {ws.level}
                     </span>
                   </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                    {item.explanation}
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300 print:text-slate-700">
+                    {ws.description}
                   </p>
-                </li>
+                </div>
               ))}
-            </ul>
+            </div>
+          </div>
+
+          {/* Page break hint before Top 3 Programmes for clean 2-3 page PDF */}
+          <div className="print-page-break space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GraduationCap className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
+                <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900">
+                  5. Top 3 Eligible Programme Recommendations
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenEligibilityWithIds(
+                    result.topRecommendations.map((r) => r.programmeId),
+                  )
+                }
+                className="print:hidden text-xs font-semibold text-krmu-navy underline underline-offset-2 dark:text-krmu-gold"
+              >
+                Open in Eligibility Checker
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {result.topRecommendations.map((rec, index) => {
+                const progNar = narrativeByProgId.get(rec.programmeId);
+                const showBreakdown = expandedBreakdownId === rec.programmeId;
+                return (
+                  <div
+                    key={rec.programmeId}
+                    className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-700 dark:bg-slate-900 print:border-slate-300 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-krmu-navy text-xs font-bold text-krmu-gold">
+                            #{index + 1}
+                          </span>
+                          <h5 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white print:text-slate-900">
+                            {rec.programmeName}
+                          </h5>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 print:text-slate-700">
+                          School of {rec.school} · {rec.degreeLevel} · Duration: {rec.duration}
+                        </p>
+                        <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 print:text-slate-900">
+                          2026-27 Fee: {rec.feePerYearDisplay}{' '}
+                          <span className="font-normal text-slate-500 dark:text-slate-400">
+                            (Confirm with admissions; fees subject to revision)
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="text-right">
+                        <span className="font-display text-xl font-extrabold text-krmu-navy tabular-nums dark:text-krmu-gold">
+                          {rec.matchPercentage ?? 0}%
+                        </span>
+                        <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                          Match
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Eligibility Result Badge & Reasons */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-md border px-2.5 py-0.5 text-[11px] font-semibold ${getEligibilityBadgeClasses(rec.eligibilityStatus)}`}
+                      >
+                        Eligibility: {rec.eligibilityStatus}
+                      </span>
+                    </div>
+                    {rec.eligibilityReasons.length > 0 && (
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 print:text-slate-700">
+                        {rec.eligibilityReasons.join(' ')}
+                      </p>
+                    )}
+
+                    {/* Validated AI Narrative OR Deterministic Reasons */}
+                    {progNar ? (
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-700 dark:bg-slate-800/40 print:bg-slate-50">
+                        <div>
+                          <p className="font-bold text-krmu-navy dark:text-krmu-gold mb-1">
+                            Why it fits (Guidance)
+                          </p>
+                          <p className="leading-relaxed text-slate-700 dark:text-slate-200 print:text-slate-800">
+                            {progNar.whyItFits}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="font-bold text-slate-800 dark:text-slate-100 mb-1">
+                            What to work on
+                          </p>
+                          <p className="leading-relaxed text-slate-700 dark:text-slate-200 print:text-slate-800">
+                            {progNar.whatToWorkOn}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs dark:border-slate-700 dark:bg-slate-800/40 print:bg-slate-50">
+                        <p className="font-semibold text-slate-800 dark:text-slate-100 mb-1">
+                          Match Reasons
+                        </p>
+                        <ul className="space-y-1 text-[11px] text-slate-700 dark:text-slate-300">
+                          {rec.breakdown.contributingFactors.map((factor, i) => (
+                            <li key={i} className="flex items-start gap-1.5">
+                              <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-krmu-gold" />
+                              <span>{factor}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Breakdown Toggle & Ask Kavya */}
+                    <div className="print:hidden flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedBreakdownId(showBreakdown ? null : rec.programmeId)
+                        }
+                        className="text-[11px] font-semibold text-krmu-navy underline underline-offset-2 dark:text-krmu-gold"
+                      >
+                        {showBreakdown ? 'Hide score breakdown' : 'View score weights (50/30/20)'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAskKavyaAboutProgramme(
+                            `Tell me about ${rec.programmeName} eligibility, 2026-27 fees, and admission process.`,
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100"
+                      >
+                        <span>Ask Kavya</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    {showBreakdown && (
+                      <div className="print:hidden rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 space-y-1">
+                        <p>
+                          Aptitude 50%: {rec.breakdown.aptitudeFitPercent ?? 0}% ({rec.breakdown.aptitudeWeightedContribution ?? 0}/50) · Interest 30%: {rec.breakdown.interestFitPercent ?? 0}% ({rec.breakdown.interestWeightedContribution ?? 0}/30) · Preferences &amp; Goal 20%: {rec.breakdown.goalPreferenceFitPercent ?? 0}% ({rec.breakdown.goalPreferenceWeightedContribution ?? 0}/20)
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* SECTION 6: Next Steps, Grounded Scholarship Note & Official Sources (Page 3) */}
+          <div className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 print:border-slate-300 space-y-4">
+            {narrative?.nextSteps && narrative.nextSteps.length > 0 && (
+              <div>
+                <h4 className="font-display text-sm font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100 print:text-slate-900 mb-2">
+                  6. Recommended Next Steps
+                </h4>
+                <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-200 print:text-slate-800">
+                  {narrative.nextSteps.map((step, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="font-mono text-[11px] font-bold text-krmu-navy dark:text-krmu-gold">
+                        {i + 1}.
+                      </span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs dark:border-amber-800/60 dark:bg-amber-950/30 print:bg-amber-50">
+              <div className="flex items-center gap-1.5 font-bold text-amber-950 dark:text-amber-100 mb-1">
+                <Award className="h-4 w-4 text-amber-700 dark:text-amber-300" />
+                <span>{GROUNDED_SCHOLARSHIP_NOTE.title}</span>
+              </div>
+              <p className="leading-relaxed text-amber-950/90 dark:text-amber-200 print:text-slate-800">
+                {GROUNDED_SCHOLARSHIP_NOTE.summary}
+              </p>
+              <p className="mt-1 text-[11px] font-semibold text-amber-900 dark:text-amber-300">
+                {GROUNDED_SCHOLARSHIP_NOTE.disclaimer}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-700 dark:bg-slate-800/40 print:bg-white">
+              <p className="font-bold text-slate-800 dark:text-slate-100 print:text-slate-900 mb-1.5">
+                Official KRMU Sources &amp; Verification
+              </p>
+              <ul className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300 print:text-slate-700">
+                {ASSESSMENT_REPORT_SOURCES.map((src) => (
+                  <li key={src.url}>
+                    {src.label}:{' '}
+                    <a
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-medium text-krmu-navy underline dark:text-krmu-gold"
+                    >
+                      {src.url}
+                    </a>
+                  </li>
+                ))}
+                <li>
+                  Admissions Helpline: <span className="font-mono font-semibold">{HELPLINE_NUMBER}</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          {/* Flagged Ineligible Programmes (collapsible, hidden when printing if collapsed) */}
+          {result.flaggedIneligibleProgrammes.length > 0 && (
+            <div className="print:hidden rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setShowIneligibleList((v) => !v)}
+                className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertCircle className="h-4 w-4 text-rose-600" />
+                  Programmes Excluded by Published Eligibility Criteria (
+                  {result.flaggedIneligibleProgrammes.length})
+                </span>
+                <span>{showIneligibleList ? 'Hide' : 'Show'}</span>
+              </button>
+
+              {showIneligibleList && (
+                <ul className="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700">
+                  {result.flaggedIneligibleProgrammes.map((item) => (
+                    <li
+                      key={item.programmeId}
+                      className="rounded-lg bg-rose-50/70 px-3 py-2 text-xs text-rose-950 dark:bg-rose-950/30 dark:text-rose-200"
+                    >
+                      <span className="font-semibold">{item.programmeName}</span>{' '}
+                      <span className="text-[11px] opacity-80">
+                        (Profile match {item.matchPercentage ?? 0}% — Excluded):{' '}
+                      </span>
+                      <span className="text-[11px]">{item.eligibilityReasons.join(' ')}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
-        </div>
+
+          {/* Optional Aptitude Answer Explanations (shown only if student clicks to expand) */}
+          {aptitudeExplanations.length > 0 && (
+            <div className="print:hidden rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+              <button
+                type="button"
+                aria-expanded={showAptitudeExplanations}
+                onClick={() => setShowAptitudeExplanations((v) => !v)}
+                className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Info className="h-4 w-4 text-krmu-navy dark:text-krmu-gold" />
+                  Review Aptitude Answer Explanations ({aptitudeExplanations.length})
+                </span>
+                <span>{showAptitudeExplanations ? 'Hide' : 'Show'}</span>
+              </button>
+
+              {showAptitudeExplanations && (
+                <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto border-t border-slate-200 pt-3 pr-1 chat-scroll dark:border-slate-700">
+                  {aptitudeExplanations.map((item, idx) => (
+                    <li
+                      key={item.questionId}
+                      className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-800/40"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">
+                          Q{idx + 1}. {item.category}{' '}
+                          <span className="font-normal capitalize text-slate-500 dark:text-slate-400">
+                            ({item.difficulty})
+                          </span>
+                        </span>
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            item.isCorrect
+                              ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-200'
+                              : 'bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {item.isCorrect
+                            ? `Correct (${item.correctOption})`
+                            : item.selectedOption
+                              ? `Your choice: ${item.selectedOption} · Answer: ${item.correctOption}`
+                              : `Skipped · Answer: ${item.correctOption}`}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                        {item.explanation}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {/* Repeat Result Disclaimer at Footer */}
+          <div className="print-avoid-break flex items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <Info className="h-3.5 w-3.5 shrink-0" />
+              {ASSESSMENT_GUIDANCE_DISCLAIMER}
+            </span>
+
+            <button
+              type="button"
+              onClick={onRetake}
+              className="print:hidden inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Retake Detailed Assessment</span>
+            </button>
+          </div>
+        </>
       )}
-
-      {/* Repeat Result Disclaimer at Footer */}
-      <div className="print-avoid-break flex items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-        <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-          <Info className="h-3.5 w-3.5 shrink-0" />
-          {REPORT_RESULT_DISCLAIMER}
-        </span>
-
-        <button
-          type="button"
-          onClick={onRetake}
-          className="print:hidden inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Retake Assessment</span>
-        </button>
-      </div>
     </div>
   );
 }

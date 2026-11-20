@@ -19,7 +19,16 @@ export const ASSESSMENT_PARTS = [
 ] as const;
 
 export const ASSESSMENT_GUIDANCE_DISCLAIMER =
-  'This is a guidance tool, not a clinical or official test.' as const;
+  'Guidance tool, not a clinical or official test.' as const;
+
+export const QUICK_INDICATIVE_LABEL =
+  'Indicative result based on a short assessment' as const;
+
+export const QUICK_UPGRADE_BANNER =
+  'Take the Detailed Assessment for a more reliable recommendation' as const;
+
+export const RECOMMENDED_ASSESSMENT_NOTE =
+  'Recommended if you want the best result: Detailed' as const;
 
 export const QUESTION_BANK_DRAFT_STATUS = 'draft: pending counsellor review' as const;
 export type QuestionBankStatus = typeof QUESTION_BANK_DRAFT_STATUS;

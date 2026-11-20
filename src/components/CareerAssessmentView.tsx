@@ -18,17 +18,20 @@ import {
   ASSESSMENT_GUIDANCE_DISCLAIMER,
   ASSESSMENT_PARTS,
   ASSESSMENT_TITLE,
+  RECOMMENDED_ASSESSMENT_NOTE,
   type AptitudeArea,
   type OptionLetter,
 } from '../assessment/questions';
 import {
   DRAFT_PROGRAMME_FAMILIES,
+  PROGRAMME_ASSESSMENT_PROFILES,
   type DraftFamilyId,
 } from '../assessment/programmeProfiles';
-import type {
-  AssessmentSubmissionInput,
-  CareerFitAssessmentResult,
-  CareerGoalFocus,
+import {
+  pickPrimaryAssessmentResult,
+  type AssessmentSubmissionInput,
+  type CareerFitAssessmentResult,
+  type CareerGoalFocus,
 } from '../assessment/scoring';
 import {
   CLASS_12_STREAM_OPTIONS,
@@ -38,7 +41,11 @@ import {
   type EligibilitySubject,
 } from '../data/eligibilityRules';
 import { auth } from '../firebase';
-import type { EntranceExamSelection, StudentProfile } from '../types/chat';
+import type {
+  CareerAssessmentContextSummary,
+  EntranceExamSelection,
+  StudentProfile,
+} from '../types/chat';
 import type {
   AgeAttestation,
   AptitudeReviewExplanation,
@@ -46,18 +53,23 @@ import type {
   AssessmentDraftDoc,
   AssessmentFlowStage,
   AssessmentFuturePlan,
+  AssessmentHistoryEntry,
+  AssessmentType,
   ClientAssessmentAttempt,
 } from '../types/platform';
 import type { EligibilityCheckerInput } from '../utils/eligibilityEngine';
 import {
   clearAssessmentDraftInFirestore,
   clearGuestAssessmentDraft,
+  fetchUserAssessmentsFromFirestore,
   loadAssessmentDraftFromFirestore,
   loadGuestAssessmentDraft,
+  loadLocalAssessmentHistory,
   logAnalyticsEvent,
   saveAssessmentDraftToFirestore,
   saveAssessmentResultToFirestore,
   saveGuestAssessmentDraft,
+  saveLocalAssessmentHistoryEntry,
 } from '../utils/platformFirebase';
 import { UI_TRANSLATIONS, type UiCopy } from '../i18n/translations';
 import { trackDailyStat } from '../utils/dailyStatsClient';
@@ -67,6 +79,7 @@ interface CareerAssessmentViewProps {
   onBackToHub: () => void;
   onAskKavyaAboutProgramme: (question: string) => void;
   onOpenEligibilityWithIds: (programmeIds: string[]) => void;
+  onAssessmentCompleted?: (summary: CareerAssessmentContextSummary) => void;
   signedInUser: { uid: string; email: string; displayName: string } | null;
   ageAttestation: AgeAttestation | null;
   studentProfile?: StudentProfile;
@@ -94,7 +107,38 @@ const DISPLAY_BINARY_LETTERS: readonly ('A' | 'B')[] = ['A', 'B'];
 
 const GUEST_ATTEMPT_ID_KEY = 'krmu_assessment_attempt_id_v1';
 const LAST_ATTEMPT_ID_KEY = 'krmu_assessment_last_attempt_id_v1';
+const LAST_QUICK_SESSION_KEY = 'krmu_assessment_last_quick_v1';
 const ASSESSMENT_CLIENT_KEY_STORAGE = 'krmu_assessment_client_key_v1';
+
+interface StoredQuickSession {
+  attemptId: string;
+  aptitudeQuestionIds: string[];
+  sjtQuestionIds: string[];
+  interestQuestionIds: string[];
+  preferenceQuestionIds: string[];
+  firstName: string;
+  ageGroup: AgeAttestation;
+  storageConsent: boolean;
+  shareConsent: boolean;
+  level: 'UG' | 'PG';
+  academicInput: {
+    class12PercentStr: string;
+    class12Status: 'appeared' | 'appearing';
+    class12Stream: Class12Stream;
+    subjects: EligibilitySubject[];
+    class10PercentStr: string;
+    class10Board: string;
+    gradQualification: 'none' | 'bachelor' | 'btech' | 'masters';
+    gradPercentStr: string;
+    gradMaths: boolean;
+    entranceExams: EntranceExamSelection[];
+  };
+  aptitudeAnswers: Record<string, OptionLetter>;
+  sjtAnswers: Record<string, OptionLetter>;
+  interestAnswers: Record<string, 'A' | 'B'>;
+  preferenceAnswers: Record<string, 'A' | 'B'>;
+  futurePlan: AssessmentFuturePlan;
+}
 
 function getAttemptStorageKey(uid?: string | null): string {
   return uid ? `krmu_assessment_attempt_id_${uid}` : GUEST_ATTEMPT_ID_KEY;
@@ -114,6 +158,67 @@ function getOrCreateAssessmentClientKey(): string {
   } catch {
     return 'guest-local';
   }
+}
+
+function loadStoredQuickSession(): StoredQuickSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_QUICK_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredQuickSession;
+    return parsed && typeof parsed === 'object' && parsed.attemptId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredQuickSession(session: StoredQuickSession): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_QUICK_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function buildContextSummaryFromResult(res: CareerFitAssessmentResult): CareerAssessmentContextSummary {
+  const isQuick = res.assessmentType === 'quick';
+  return {
+    assessmentType: res.assessmentType,
+    statusLabel: res.statusLabel,
+    level: res.level,
+    updatedAtIso: new Date().toISOString(),
+    topInterests: res.topInterestDimensions,
+    topProgrammes: res.topRecommendations.slice(0, 3).map((rec) => ({
+      programmeName: rec.programmeName,
+      fitLevel: rec.fitLevel,
+      eligibilityStatus: rec.eligibilityStatus,
+      ...(isQuick || typeof rec.matchPercentage !== 'number'
+        ? {}
+        : { matchPercentage: rec.matchPercentage }),
+    })),
+  };
+}
+
+function buildContextSummaryFromHistoryEntry(
+  entry: AssessmentHistoryEntry,
+): CareerAssessmentContextSummary {
+  const isQuick = entry.assessmentType === 'quick';
+  return {
+    assessmentType: entry.assessmentType,
+    statusLabel: entry.statusLabel,
+    level: entry.level,
+    updatedAtIso: entry.createdAtIso,
+    topInterests: entry.topClusters.slice(0, 2),
+    topProgrammes: entry.topProgrammeNames.slice(0, 3).map((name, idx) => ({
+      programmeName: name,
+      fitLevel: entry.fitLevels?.[idx] || 'Possible fit',
+      eligibilityStatus: entry.eligibilityStatuses?.[idx] || 'Eligibility check required',
+      ...(!isQuick && typeof entry.matchPercentages?.[idx] === 'number'
+        ? { matchPercentage: entry.matchPercentages[idx] }
+        : {}),
+    })),
+  };
 }
 
 const STAGE_LABELS: Record<Exclude<AssessmentFlowStage, 'start'>, string> = {
@@ -137,6 +242,7 @@ export function CareerAssessmentView({
   onBackToHub,
   onAskKavyaAboutProgramme,
   onOpenEligibilityWithIds,
+  onAssessmentCompleted,
   signedInUser,
   ageAttestation,
   studentProfile,
@@ -145,6 +251,14 @@ export function CareerAssessmentView({
 }: CareerAssessmentViewProps) {
   const aCopy = uiCopy.platform.assessment;
   const [stage, setStage] = useState<AssessmentFlowStage>('start');
+  const [selectedType, setSelectedType] = useState<AssessmentType>('quick');
+  const [activeAssessmentType, setActiveAssessmentType] = useState<AssessmentType>('quick');
+  const [upgradedFromAttemptId, setUpgradedFromAttemptId] = useState<string | null>(null);
+  const [carriedSkippedIds, setCarriedSkippedIds] = useState<string[]>([]);
+  const [carriedAnsweredCount, setCarriedAnsweredCount] = useState<number>(0);
+  const [historyEntries, setHistoryEntries] = useState<AssessmentHistoryEntry[]>(() =>
+    loadLocalAssessmentHistory(signedInUser?.uid),
+  );
   const [savedDraft, setSavedDraft] = useState<AssessmentDraftDoc | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [activeAttempt, setActiveAttempt] = useState<ClientAssessmentAttempt | null>(null);
@@ -153,8 +267,14 @@ export function CareerAssessmentView({
 
   const reachedSectionsRef = useRef<Set<string>>(new Set());
   const latestStageRef = useRef<AssessmentFlowStage>('start');
+  const activeTypeRef = useRef<AssessmentType>('quick');
+  const startedAtMsRef = useRef<number>(Date.now());
   const pausedOrCompletedRef = useRef<boolean>(false);
   const abandonReportedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    activeTypeRef.current = activeAssessmentType;
+  }, [activeAssessmentType]);
 
   const reportAbandonIfActive = useCallback((useBeacon = false) => {
     const current = latestStageRef.current;
@@ -167,7 +287,11 @@ export function CareerAssessmentView({
       return;
     }
     abandonReportedRef.current = true;
-    trackDailyStat('assessment_abandoned', { stage: current }, { beacon: useBeacon });
+    trackDailyStat(
+      'assessment_abandoned',
+      { stage: current, assessmentType: activeTypeRef.current },
+      { beacon: useBeacon },
+    );
   }, []);
 
   useEffect(() => {
@@ -289,22 +413,33 @@ export function CareerAssessmentView({
   const [savedDocId, setSavedDocId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const aptQuestions = useMemo(
-    () => activeAttempt?.sections.aptitude ?? [],
-    [activeAttempt],
-  );
-  const sjtQuestions = useMemo(
-    () => activeAttempt?.sections.sjt ?? [],
-    [activeAttempt],
-  );
-  const interestItems = useMemo(
-    () => activeAttempt?.sections.interest ?? [],
-    [activeAttempt],
-  );
-  const preferenceItems = useMemo(
-    () => activeAttempt?.sections.preference ?? [],
-    [activeAttempt],
-  );
+  const carriedSet = useMemo(() => new Set(carriedSkippedIds), [carriedSkippedIds]);
+
+  const aptQuestions = useMemo(() => {
+    const all = activeAttempt?.sections.aptitude ?? [];
+    if (carriedSet.size === 0) return all;
+    const remaining = all.filter((q) => !carriedSet.has(q.id));
+    return remaining;
+  }, [activeAttempt, carriedSet]);
+
+  const sjtQuestions = useMemo(() => {
+    const all = activeAttempt?.sections.sjt ?? [];
+    if (carriedSet.size === 0) return all;
+    return all.filter((q) => !carriedSet.has(q.id));
+  }, [activeAttempt, carriedSet]);
+
+  const interestItems = useMemo(() => {
+    const all = activeAttempt?.sections.interest ?? [];
+    if (carriedSet.size === 0) return all;
+    return all.filter((q) => !carriedSet.has(q.id));
+  }, [activeAttempt, carriedSet]);
+
+  const preferenceItems = useMemo(() => {
+    const all = activeAttempt?.sections.preference ?? [];
+    if (carriedSet.size === 0) return all;
+    return all.filter((q) => !carriedSet.has(q.id));
+  }, [activeAttempt, carriedSet]);
+
   const combinedInterestItems = useMemo(
     () => [
       ...interestItems.map((q) => ({ kind: 'interest' as const, item: q })),
@@ -312,6 +447,9 @@ export function CareerAssessmentView({
     ],
     [interestItems, preferenceItems],
   );
+
+  const totalRemainingQuestionCount =
+    aptQuestions.length + sjtQuestions.length + combinedInterestItems.length;
 
   useEffect(() => {
     if (ageAttestation) {
@@ -344,6 +482,90 @@ export function CareerAssessmentView({
       active = false;
     };
   }, [signedInUser]);
+
+  // Load Assessment History (merged local + signed-in Firestore)
+  useEffect(() => {
+    let active = true;
+    const localHistory = loadLocalAssessmentHistory(signedInUser?.uid);
+    setHistoryEntries(localHistory);
+
+    if (!signedInUser) {
+      const primary = pickPrimaryAssessmentResult(localHistory);
+      if (primary) {
+        onAssessmentCompleted?.(buildContextSummaryFromHistoryEntry(primary));
+      }
+      return;
+    }
+
+    fetchUserAssessmentsFromFirestore(signedInUser.uid)
+      .then((remoteDocs) => {
+        if (!active) return;
+        const localBySavedId = new Map(
+          localHistory
+            .filter((e) => e.savedDocId)
+            .map((e) => [String(e.savedDocId), e]),
+        );
+        const mappedRemote: AssessmentHistoryEntry[] = remoteDocs.map((d) => {
+          const existingLocal = localBySavedId.get(d.id);
+          if (existingLocal) return existingLocal;
+          const aType: AssessmentType = d.assessmentType === 'quick' ? 'quick' : 'detailed';
+          return {
+            id: d.id,
+            savedDocId: d.id,
+            assessmentType: aType,
+            statusLabel: aType === 'quick' ? 'Indicative' : 'Detailed',
+            isIndicative: aType === 'quick',
+            firstName: d.firstName || 'Student',
+            ageGroup: d.ageGroup,
+            shareConsent: Boolean(d.shareConsent),
+            storageConsent: true,
+            level: d.level,
+            createdAtIso: d.createdAtIso || '',
+            topProgrammeIds: d.recommendedProgrammeIds || [],
+            topProgrammeNames: d.topProgrammeNames || d.recommendedProgrammeIds || [],
+            topClusters: d.topClusters || [],
+            fitLevels: d.fitLevels || ['Good fit', 'Good fit', 'Possible fit'],
+            oneLineReasons: d.oneLineReasons,
+            eligibilityStatuses: d.eligibilityStatuses,
+            feeDisplays: d.feeDisplays,
+            ...(aType === 'detailed' && d.topMatchPercentages
+              ? { matchPercentages: d.topMatchPercentages }
+              : {}),
+            futurePlan: d.futurePlan || {
+              careerGoal: 'open',
+              preferredCity: 'Gurugram / Delhi NCR',
+              budget: '1_5_to_2_5_lakh',
+              scholarshipNeed: true,
+              hostelNeed: false,
+            },
+          };
+        });
+
+        const mergedMap = new Map<string, AssessmentHistoryEntry>();
+        for (const item of [...localHistory, ...mappedRemote]) {
+          const dedupeKey = item.savedDocId || item.id;
+          const prev = mergedMap.get(dedupeKey);
+          if (!prev || (!prev.resultSnapshot && item.resultSnapshot)) {
+            mergedMap.set(dedupeKey, item);
+          }
+        }
+        const merged = Array.from(mergedMap.values()).sort(
+          (a, b) => Date.parse(b.createdAtIso || '') - Date.parse(a.createdAtIso || ''),
+        );
+        setHistoryEntries(merged);
+        const primary = pickPrimaryAssessmentResult(merged);
+        if (primary) {
+          onAssessmentCompleted?.(buildContextSummaryFromHistoryEntry(primary));
+        }
+      })
+      .catch(() => {
+        // Keep local history
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [onAssessmentCompleted, signedInUser]);
 
   // 45-second timer for Aptitude questions
   useEffect(() => {
@@ -416,6 +638,7 @@ export function CareerAssessmentView({
   const buildCurrentDraft = useCallback(
     (activeStage: Exclude<AssessmentFlowStage, 'start' | 'report'>): AssessmentDraftDoc => ({
       ...(signedInUser ? { userId: signedInUser.uid } : {}),
+      assessmentType: activeAssessmentType,
       stage: activeStage,
       firstName: firstName.trim() || 'Student',
       ageGroup,
@@ -448,10 +671,15 @@ export function CareerAssessmentView({
         scholarshipNeed,
         hostelNeed,
       },
+      startedAtMs: startedAtMsRef.current,
+      upgradedFromAttemptId,
+      carriedQuestionIds: carriedSkippedIds,
+      carriedAnsweredCount,
       updatedAtIso: new Date().toISOString(),
     }),
     [
       signedInUser,
+      activeAssessmentType,
       firstName,
       ageGroup,
       storageConsent,
@@ -479,10 +707,23 @@ export function CareerAssessmentView({
       budget,
       scholarshipNeed,
       hostelNeed,
+      upgradedFromAttemptId,
+      carriedSkippedIds,
+      carriedAnsweredCount,
     ],
   );
 
-  const fetchNewServerAttempt = async (): Promise<ClientAssessmentAttempt> => {
+  const fetchNewServerAttempt = async (opts: {
+    assessmentType: AssessmentType;
+    upgradeFromAttemptId?: string | null;
+    carriedQuickAttempt?: {
+      attemptId?: string;
+      aptitudeQuestionIds: string[];
+      sjtQuestionIds: string[];
+      interestQuestionIds: string[];
+      preferenceQuestionIds: string[];
+    } | null;
+  }): Promise<ClientAssessmentAttempt> => {
     const idToken = auth.currentUser
       ? await auth.currentUser.getIdToken().catch(() => '')
       : '';
@@ -506,8 +747,16 @@ export function CareerAssessmentView({
       },
       body: JSON.stringify({
         forceNew: true,
+        assessmentType: opts.assessmentType,
+        level,
         clientKey: getOrCreateAssessmentClientKey(),
         previousAttemptId,
+        ...(opts.upgradeFromAttemptId
+          ? { upgradeFromAttemptId: opts.upgradeFromAttemptId }
+          : {}),
+        ...(opts.carriedQuickAttempt
+          ? { carriedQuickAttempt: opts.carriedQuickAttempt }
+          : {}),
       }),
     });
     if (!resp.ok) {
@@ -524,7 +773,9 @@ export function CareerAssessmentView({
     return assembled;
   };
 
-  const fetchResumedServerAttempt = async (): Promise<ClientAssessmentAttempt | null> => {
+  const fetchResumedServerAttempt = async (
+    targetType: AssessmentType,
+  ): Promise<ClientAssessmentAttempt | null> => {
     const storageKey = getAttemptStorageKey(signedInUser?.uid);
     let storedId: string | null = null;
     try {
@@ -538,7 +789,10 @@ export function CareerAssessmentView({
     if (storedId) {
       const resp = await fetch(`/api/assessment/attempt/${encodeURIComponent(storedId)}`);
       if (resp.ok) {
-        return (await resp.json()) as ClientAssessmentAttempt;
+        const fetched = (await resp.json()) as ClientAssessmentAttempt;
+        if (fetched.assessmentType === targetType) {
+          return fetched;
+        }
       }
     }
 
@@ -553,6 +807,7 @@ export function CareerAssessmentView({
       },
       body: JSON.stringify({
         resumeOnly: true,
+        assessmentType: targetType,
         clientKey: getOrCreateAssessmentClientKey(),
       }),
     });
@@ -606,21 +861,41 @@ export function CareerAssessmentView({
     setAttemptError(null);
     setDraftNotice(null);
 
+    const draftType: AssessmentType =
+      savedDraft.assessmentType === 'quick' ? 'quick' : 'detailed';
+
     try {
-      let attemptToUse = await fetchResumedServerAttempt();
+      let attemptToUse = await fetchResumedServerAttempt(draftType);
       let resumedSameAttempt = Boolean(attemptToUse);
 
       if (!attemptToUse) {
-        attemptToUse = await fetchNewServerAttempt();
+        attemptToUse = await fetchNewServerAttempt({ assessmentType: draftType });
         resumedSameAttempt = false;
       }
 
+      setActiveAssessmentType(draftType);
+      setSelectedType(draftType);
       setActiveAttempt(attemptToUse);
       setFirstName(savedDraft.firstName || '');
       setAgeGroup(savedDraft.ageGroup || '18_or_older');
       setStorageConsent(Boolean(savedDraft.storageConsent));
       setShareConsent(Boolean(savedDraft.shareConsent));
       setLevel(savedDraft.level === 'PG' ? 'PG' : 'UG');
+      startedAtMsRef.current =
+        typeof savedDraft.startedAtMs === 'number' && savedDraft.startedAtMs > 0
+          ? savedDraft.startedAtMs
+          : Date.now();
+      setUpgradedFromAttemptId(savedDraft.upgradedFromAttemptId ?? null);
+      setCarriedSkippedIds(
+        resumedSameAttempt && Array.isArray(savedDraft.carriedQuestionIds)
+          ? savedDraft.carriedQuestionIds
+          : [],
+      );
+      setCarriedAnsweredCount(
+        resumedSameAttempt && typeof savedDraft.carriedAnsweredCount === 'number'
+          ? savedDraft.carriedAnsweredCount
+          : 0,
+      );
 
       const ac = (savedDraft.academicInput ?? {}) as Record<string, unknown>;
       if (typeof ac.class12PercentStr === 'string') setClass12PercentStr(ac.class12PercentStr);
@@ -647,17 +922,15 @@ export function CareerAssessmentView({
       }
 
       if (resumedSameAttempt) {
-        const maxApt = Math.max(0, attemptToUse.sections.aptitude.length - 1);
-        const maxSjt = Math.max(0, attemptToUse.sections.sjt.length - 1);
-        const maxInt = Math.max(
-          0,
-          attemptToUse.sections.interest.length +
-            attemptToUse.sections.preference.length -
-            1,
-        );
-        setAptIndex(Math.min(savedDraft.aptIndex || 0, maxApt));
-        setSjtIndex(Math.min(savedDraft.sjtIndex || 0, maxSjt));
-        setInterestIndex(Math.min(savedDraft.interestIndex || 0, maxInt));
+        const carriedSetDraft = new Set(savedDraft.carriedQuestionIds ?? []);
+        const remAptLen = attemptToUse.sections.aptitude.filter((q) => !carriedSetDraft.has(q.id)).length;
+        const remSjtLen = attemptToUse.sections.sjt.filter((q) => !carriedSetDraft.has(q.id)).length;
+        const remIntLen =
+          attemptToUse.sections.interest.filter((q) => !carriedSetDraft.has(q.id)).length +
+          attemptToUse.sections.preference.filter((q) => !carriedSetDraft.has(q.id)).length;
+        setAptIndex(Math.min(savedDraft.aptIndex || 0, Math.max(0, remAptLen - 1)));
+        setSjtIndex(Math.min(savedDraft.sjtIndex || 0, Math.max(0, remSjtLen - 1)));
+        setInterestIndex(Math.min(savedDraft.interestIndex || 0, Math.max(0, remIntLen - 1)));
         setAptitudeAnswers((savedDraft.aptitudeAnswers as Record<string, OptionLetter>) || {});
         setSjtAnswers((savedDraft.sjtAnswers as Record<string, OptionLetter>) || {});
         setInterestAnswers((savedDraft.interestAnswers as Record<string, 'A' | 'B'>) || {});
@@ -702,13 +975,19 @@ export function CareerAssessmentView({
     }
   };
 
-  const handleStartFresh = async () => {
+  const handleStartFresh = async (requestedType: AssessmentType = selectedType) => {
     setAttemptLoading(true);
     setAttemptError(null);
     setDraftNotice(null);
 
     try {
-      const assembled = await fetchNewServerAttempt();
+      const assembled = await fetchNewServerAttempt({ assessmentType: requestedType });
+      setActiveAssessmentType(requestedType);
+      setSelectedType(requestedType);
+      setUpgradedFromAttemptId(null);
+      setCarriedSkippedIds([]);
+      setCarriedAnsweredCount(0);
+      startedAtMsRef.current = Date.now();
       setActiveAttempt(assembled);
       setResult(null);
       setAptitudeExplanations([]);
@@ -723,7 +1002,11 @@ export function CareerAssessmentView({
       setInterestAnswers({});
       setPreferenceAnswers({});
       setStage('consent_basics');
-      void logAnalyticsEvent('assessment_started', { module: 'career_assessment' });
+      void logAnalyticsEvent('assessment_started', {
+        module: 'career_assessment',
+        assessmentType: requestedType,
+        label: requestedType,
+      });
     } catch (err) {
       setAttemptError(
         err instanceof Error
@@ -733,6 +1016,251 @@ export function CareerAssessmentView({
     } finally {
       setAttemptLoading(false);
     }
+  };
+
+  const handleContinueToDetailed = async () => {
+    setAttemptLoading(true);
+    setAttemptError(null);
+    setDraftNotice(null);
+
+    const storedQuick = loadStoredQuickSession();
+    const quickAttemptId =
+      (activeAttempt?.assessmentType === 'quick' ? activeAttempt.attemptId : null) ||
+      storedQuick?.attemptId ||
+      null;
+
+    const baseAptAnswers =
+      Object.keys(aptitudeAnswers).length > 0
+        ? aptitudeAnswers
+        : storedQuick?.aptitudeAnswers ?? {};
+    const baseSjtAnswers =
+      Object.keys(sjtAnswers).length > 0 ? sjtAnswers : storedQuick?.sjtAnswers ?? {};
+    const baseIntAnswers =
+      Object.keys(interestAnswers).length > 0
+        ? interestAnswers
+        : storedQuick?.interestAnswers ?? {};
+    const basePrefAnswers =
+      Object.keys(preferenceAnswers).length > 0
+        ? preferenceAnswers
+        : storedQuick?.preferenceAnswers ?? {};
+
+    const carriedQuickSeed =
+      activeAttempt?.assessmentType === 'quick'
+        ? {
+            attemptId: activeAttempt.attemptId,
+            aptitudeQuestionIds: activeAttempt.sections.aptitude.map((q) => q.id),
+            sjtQuestionIds: activeAttempt.sections.sjt.map((q) => q.id),
+            interestQuestionIds: activeAttempt.sections.interest.map((q) => q.id),
+            preferenceQuestionIds: activeAttempt.sections.preference.map((q) => q.id),
+          }
+        : storedQuick
+          ? {
+              attemptId: storedQuick.attemptId,
+              aptitudeQuestionIds: storedQuick.aptitudeQuestionIds,
+              sjtQuestionIds: storedQuick.sjtQuestionIds,
+              interestQuestionIds: storedQuick.interestQuestionIds,
+              preferenceQuestionIds: storedQuick.preferenceQuestionIds,
+            }
+          : null;
+
+    try {
+      const assembled = await fetchNewServerAttempt({
+        assessmentType: 'detailed',
+        upgradeFromAttemptId: quickAttemptId,
+        carriedQuickAttempt: carriedQuickSeed,
+      });
+
+      if (storedQuick && activeAttempt?.assessmentType !== 'quick') {
+        setFirstName(storedQuick.firstName || firstName);
+        setAgeGroup(storedQuick.ageGroup || ageGroup);
+        setStorageConsent(storedQuick.storageConsent);
+        setShareConsent(storedQuick.shareConsent);
+        setLevel(storedQuick.level || level);
+        const ac = storedQuick.academicInput;
+        if (ac) {
+          setClass12PercentStr(ac.class12PercentStr);
+          setClass12Status(ac.class12Status);
+          setClass12Stream(ac.class12Stream);
+          setSubjects(ac.subjects);
+          setClass10PercentStr(ac.class10PercentStr);
+          setClass10Board(ac.class10Board);
+          setGradQualification(ac.gradQualification);
+          setGradPercentStr(ac.gradPercentStr);
+          setGradMaths(ac.gradMaths);
+          setEntranceExams(ac.entranceExams);
+        }
+        if (storedQuick.futurePlan) {
+          setCareerGoal((storedQuick.futurePlan.careerGoal as CareerGoalFocus) || 'open');
+          setPreferredCity(storedQuick.futurePlan.preferredCity || 'Gurugram / Delhi NCR');
+          setBudget(storedQuick.futurePlan.budget || '1_5_to_2_5_lakh');
+          setScholarshipNeed(Boolean(storedQuick.futurePlan.scholarshipNeed));
+          setHostelNeed(Boolean(storedQuick.futurePlan.hostelNeed));
+        }
+      }
+
+      const carriedPoolIds = new Set(assembled.carriedQuestionIds ?? []);
+      const answeredCarriedIds: string[] = [];
+      for (const q of assembled.sections.aptitude) {
+        if (carriedPoolIds.has(q.id) && baseAptAnswers[q.id]) answeredCarriedIds.push(q.id);
+      }
+      for (const q of assembled.sections.sjt) {
+        if (carriedPoolIds.has(q.id) && baseSjtAnswers[q.id]) answeredCarriedIds.push(q.id);
+      }
+      for (const q of assembled.sections.interest) {
+        if (carriedPoolIds.has(q.id) && baseIntAnswers[q.id]) answeredCarriedIds.push(q.id);
+      }
+      for (const q of assembled.sections.preference) {
+        if (carriedPoolIds.has(q.id) && basePrefAnswers[q.id]) answeredCarriedIds.push(q.id);
+      }
+
+      const skippedSet = new Set(answeredCarriedIds);
+      const remApt = assembled.sections.aptitude.filter((q) => !skippedSet.has(q.id));
+      const remSjt = assembled.sections.sjt.filter((q) => !skippedSet.has(q.id));
+      const remInt = assembled.sections.interest.filter((q) => !skippedSet.has(q.id));
+      const remPref = assembled.sections.preference.filter((q) => !skippedSet.has(q.id));
+
+      setActiveAssessmentType('detailed');
+      setSelectedType('detailed');
+      setUpgradedFromAttemptId(assembled.upgradedFromAttemptId ?? quickAttemptId ?? 'quick');
+      setCarriedSkippedIds(answeredCarriedIds);
+      setCarriedAnsweredCount(answeredCarriedIds.length);
+      startedAtMsRef.current = Date.now();
+      setActiveAttempt(assembled);
+      setAptitudeAnswers(baseAptAnswers);
+      setSjtAnswers(baseSjtAnswers);
+      setInterestAnswers(baseIntAnswers);
+      setPreferenceAnswers(basePrefAnswers);
+      setResult(null);
+      setAptitudeExplanations([]);
+      setNarrative(null);
+      setSavedDocId(null);
+      setSaveError(null);
+      setAptIndex(0);
+      setSjtIndex(0);
+      setInterestIndex(0);
+
+      if (remApt.length > 0) {
+        setStage('aptitude');
+      } else if (remSjt.length > 0) {
+        setStage('work_style');
+      } else if (remInt.length + remPref.length > 0) {
+        setStage('interests');
+      } else {
+        setStage('future_plan');
+      }
+
+      void logAnalyticsEvent('assessment_started', {
+        module: 'career_assessment',
+        assessmentType: 'detailed',
+        label: 'upgraded_from_quick',
+      });
+    } catch (err) {
+      setAttemptError(
+        err instanceof Error
+          ? err.message
+          : 'Could not upgrade to Detailed Assessment right now. Please try again.',
+      );
+    } finally {
+      setAttemptLoading(false);
+    }
+  };
+
+  const handleViewHistoryEntry = (entry: AssessmentHistoryEntry) => {
+    setFirstName(entry.firstName || 'Student');
+    setAgeGroup(entry.ageGroup || '18_or_older');
+    setShareConsent(Boolean(entry.shareConsent));
+    setStorageConsent(Boolean(entry.storageConsent));
+    setLevel(entry.level || 'UG');
+    if (entry.futurePlan) {
+      setCareerGoal((entry.futurePlan.careerGoal as CareerGoalFocus) || 'open');
+      setPreferredCity(entry.futurePlan.preferredCity || 'Gurugram / Delhi NCR');
+      setBudget(entry.futurePlan.budget || '1_5_to_2_5_lakh');
+      setScholarshipNeed(Boolean(entry.futurePlan.scholarshipNeed));
+      setHostelNeed(Boolean(entry.futurePlan.hostelNeed));
+    }
+    setActiveAssessmentType(entry.assessmentType);
+    setSelectedType(entry.assessmentType);
+    setSavedDocId(entry.savedDocId ?? null);
+    setSaveError(null);
+    setNarrative(null);
+    setAptitudeExplanations(entry.aptitudeExplanations ?? []);
+
+    if (entry.resultSnapshot && typeof entry.resultSnapshot === 'object') {
+      setResult(entry.resultSnapshot as CareerFitAssessmentResult);
+    } else {
+      const isQuick = entry.assessmentType === 'quick';
+      const fallbackResult: CareerFitAssessmentResult = {
+        title: 'Career-Fit Assessment',
+        parts: ['Aptitude', 'Work-style (situational judgement)', 'Interests'],
+        disclaimer: ASSESSMENT_GUIDANCE_DISCLAIMER,
+        assessmentType: entry.assessmentType,
+        isIndicative: isQuick,
+        statusLabel: entry.statusLabel,
+        ...(isQuick ? { indicativeLabel: 'Indicative result based on a short assessment' } : {}),
+        level: entry.level,
+        aptitudeByArea: [],
+        workStyleIndicators: [],
+        interestProfile: [],
+        topInterestDimensions: ['People', 'Ideas'],
+        preferenceProfile: {
+          creativeVsStructured: 'balanced',
+          leaderVsSpecialist: 'balanced',
+          creativeCount: 0,
+          structuredCount: 0,
+          leaderCount: 0,
+          specialistCount: 0,
+        },
+        topRecommendations: entry.topProgrammeNames.slice(0, 3).map((name, idx) => {
+          const matchedProfile =
+            PROGRAMME_ASSESSMENT_PROFILES.find(
+              (p) => p.programmeId === entry.topProgrammeIds[idx],
+            ) ?? PROGRAMME_ASSESSMENT_PROFILES[0];
+          return {
+            programmeId: entry.topProgrammeIds[idx] || matchedProfile.programmeId,
+            programmeName: name,
+            school: matchedProfile.school,
+            degreeLevel: entry.level,
+            duration: matchedProfile.duration || 'Refer to KRMU Prospectus',
+            feePerYearDisplay: entry.feeDisplays?.[idx] || matchedProfile.feePerYearDisplay,
+            familyId: matchedProfile.familyId,
+            familyLabel: entry.topClusters?.[idx] || matchedProfile.familyLabel,
+            draft: true as const,
+            reviewedBy: 'pending counsellor review' as const,
+            fitLevel: entry.fitLevels?.[idx] || 'Good fit',
+            oneLineReason:
+              entry.oneLineReasons?.[idx] || 'Recommended from saved assessment profile.',
+            ...(!isQuick && typeof entry.matchPercentages?.[idx] === 'number'
+              ? { matchPercentage: entry.matchPercentages[idx] }
+              : {}),
+          eligibilityStatus: (entry.eligibilityStatuses?.[idx] as
+            | 'Eligible'
+            | 'Potentially eligible, additional verification required'
+            | 'More information required'
+            | 'Not eligible under the published criteria') || 'Eligible',
+          eligibilityReasons: [],
+            breakdown: {
+              aptitudeAreaAlignment: [],
+              interestAlignment: [],
+              preferenceAlignment: {
+                creativeNote: '',
+                leadershipNote: '',
+                goalNote: '',
+              },
+              eligibilityStatus: 'Eligible' as const,
+              eligibilityReasons: [],
+              hasPublishedEligibilityRule: true,
+              contributingFactors: [
+                entry.oneLineReasons?.[idx] || 'Saved recommendation from your history.',
+              ],
+            },
+          };
+        }),
+        flaggedIneligibleProgrammes: [],
+        moreInformationRequiredProgrammes: [],
+      };
+      setResult(fallbackResult);
+    }
+    setStage('report');
   };
 
   const handleStreamChange = (nextStream: Class12Stream) => {
@@ -768,18 +1296,25 @@ export function CareerAssessmentView({
   const handleAdvanceAptitude = () => {
     if (aptIndex < aptQuestions.length - 1) {
       setAptIndex((idx) => idx + 1);
-    } else {
+    } else if (sjtQuestions.length > 0) {
       setSjtIndex(0);
       setStage('work_style');
+    } else if (combinedInterestItems.length > 0) {
+      setInterestIndex(0);
+      setStage('interests');
+    } else {
+      setStage('future_plan');
     }
   };
 
   const handleAdvanceSjt = () => {
     if (sjtIndex < sjtQuestions.length - 1) {
       setSjtIndex((idx) => idx + 1);
-    } else {
+    } else if (combinedInterestItems.length > 0) {
       setInterestIndex(0);
       setStage('interests');
+    } else {
+      setStage('future_plan');
     }
   };
 
@@ -795,9 +1330,17 @@ export function CareerAssessmentView({
       hostelNeed,
     };
 
+    const elapsedSeconds = Math.max(
+      1,
+      Math.round((Date.now() - startedAtMsRef.current) / 1000),
+    );
+    const targetAssessmentType: AssessmentType =
+      activeAttempt?.assessmentType ?? activeAssessmentType;
+
     try {
-      const payload: AssessmentSubmissionInput = {
+      const payload: AssessmentSubmissionInput & { durationSeconds?: number } = {
         ...(activeAttempt ? { attemptId: activeAttempt.attemptId } : {}),
+        assessmentType: targetAssessmentType,
         level,
         eligibilityInput,
         careerGoal,
@@ -805,6 +1348,7 @@ export function CareerAssessmentView({
         sjtAnswers,
         interestAnswers,
         preferenceAnswers,
+        durationSeconds: elapsedSeconds,
       };
       const resp = await fetch('/api/assessment/score', {
         method: 'POST',
@@ -817,15 +1361,51 @@ export function CareerAssessmentView({
       const scored = (await resp.json()) as CareerFitAssessmentResult & {
         aptitudeExplanations?: AptitudeReviewExplanation[];
       };
+      const isQuickResult = scored.assessmentType === 'quick';
+      const explanationsList =
+        !isQuickResult && Array.isArray(scored.aptitudeExplanations)
+          ? scored.aptitudeExplanations
+          : [];
       setResult(scored);
-      setAptitudeExplanations(
-        Array.isArray(scored.aptitudeExplanations) ? scored.aptitudeExplanations : [],
-      );
+      setAptitudeExplanations(explanationsList);
       pausedOrCompletedRef.current = true;
       setStage('report');
 
+      if (isQuickResult && activeAttempt) {
+        saveStoredQuickSession({
+          attemptId: activeAttempt.attemptId,
+          aptitudeQuestionIds: activeAttempt.sections.aptitude.map((q) => q.id),
+          sjtQuestionIds: activeAttempt.sections.sjt.map((q) => q.id),
+          interestQuestionIds: activeAttempt.sections.interest.map((q) => q.id),
+          preferenceQuestionIds: activeAttempt.sections.preference.map((q) => q.id),
+          firstName: firstName.trim() || 'Student',
+          ageGroup,
+          storageConsent,
+          shareConsent,
+          level,
+          academicInput: {
+            class12PercentStr,
+            class12Status,
+            class12Stream,
+            subjects,
+            class10PercentStr,
+            class10Board,
+            gradQualification,
+            gradPercentStr,
+            gradMaths,
+            entranceExams,
+          },
+          aptitudeAnswers,
+          sjtAnswers,
+          interestAnswers,
+          preferenceAnswers,
+          futurePlan,
+        });
+      }
+
       void logAnalyticsEvent('assessment_completed', {
         module: 'career_assessment',
+        assessmentType: scored.assessmentType,
         label: scored.level,
       });
 
@@ -842,68 +1422,75 @@ export function CareerAssessmentView({
         void clearAssessmentDraftInFirestore(signedInUser.uid).catch(() => {});
       }
 
-      // Fetch Gemini narrative JSON (falls back silently to rule-based report if unavailable/invalid)
-      setNarrativeLoading(true);
-      fetch('/api/assessment/narrative', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          firstName: firstName.trim() || 'Student',
-          level: scored.level,
-          aptitudeByArea: scored.aptitudeByArea,
-          workStyleIndicators: scored.workStyleIndicators,
-          interestProfile: scored.interestProfile,
-          preferenceProfile: scored.preferenceProfile,
-          futurePlan,
-          academicSummary: {
+      // Fetch Gemini narrative JSON ONLY for Detailed assessment
+      if (!isQuickResult) {
+        setNarrativeLoading(true);
+        fetch('/api/assessment/narrative', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            assessmentType: scored.assessmentType,
+            firstName: firstName.trim() || 'Student',
             level: scored.level,
-            class12Stream: level === 'UG' ? class12Stream : undefined,
-            class12Percent: level === 'UG' ? eligibilityInput.class12Percent : undefined,
-            graduationPercent: level === 'PG' ? eligibilityInput.graduationPercent : undefined,
-            entranceExams: entranceExams.map((e) => e.exam),
-          },
-          topRecommendations: scored.topRecommendations,
-        }),
-      })
-        .then((nResp) => (nResp.ok ? nResp.json() : null))
-        .then((nData: { fallback?: boolean; narrative?: AssessmentNarrativePayload | null } | null) => {
-          if (nData && !nData.fallback && nData.narrative) {
-            setNarrative(nData.narrative);
-          }
+            aptitudeByArea: scored.aptitudeByArea,
+            workStyleIndicators: scored.workStyleIndicators,
+            interestProfile: scored.interestProfile,
+            preferenceProfile: scored.preferenceProfile,
+            futurePlan,
+            academicSummary: {
+              level: scored.level,
+              class12Stream: level === 'UG' ? class12Stream : undefined,
+              class12Percent: level === 'UG' ? eligibilityInput.class12Percent : undefined,
+              graduationPercent: level === 'PG' ? eligibilityInput.graduationPercent : undefined,
+              entranceExams: entranceExams.map((e) => e.exam),
+            },
+            topRecommendations: scored.topRecommendations,
+          }),
         })
-        .catch(() => {
-          // Graceful rule-based fallback without narrative
-        })
-        .finally(() => {
-          setNarrativeLoading(false);
-        });
+          .then((nResp) => (nResp.ok ? nResp.json() : null))
+          .then((nData: { fallback?: boolean; narrative?: AssessmentNarrativePayload | null } | null) => {
+            if (nData && !nData.fallback && nData.narrative) {
+              setNarrative(nData.narrative);
+            }
+          })
+          .catch(() => {
+            // Graceful rule-based fallback without narrative
+          })
+          .finally(() => {
+            setNarrativeLoading(false);
+          });
+      }
 
+      let remoteSavedId: string | null = null;
       // Persist summary to Firestore ONLY for signed-in 18+ users who gave storageConsent
       if (signedInUser && storageConsent && ageGroup !== 'under_18_with_guardian') {
         setSavingFirestore(true);
         setSaveError(null);
         try {
-          const aptMap = Object.fromEntries(
-            scored.aptitudeByArea.map((a) => [a.area, `${a.percent}%`]),
-          );
           const wsMap = Object.fromEntries(
             scored.workStyleIndicators.map((w) => [w.style, w.level]),
           );
           const compactAnswersSummary: Record<string, string> = {
+            assessmentType: scored.assessmentType,
             level: scored.level,
             careerGoal,
             topInterests: scored.topInterestDimensions.join(' & '),
             creativeVsStructured: scored.preferenceProfile.creativeVsStructured,
             leaderVsSpecialist: scored.preferenceProfile.leaderVsSpecialist,
-            logicalPct: aptMap.logical ?? '0%',
-            numericalPct: aptMap.numerical ?? '0%',
-            verbalPct: aptMap.verbal ?? '0%',
-            patternPct: aptMap.pattern ?? '0%',
             teamworkLevel: wsMap.teamwork ?? 'low',
             selfControlLevel: wsMap.self_control ?? 'low',
             empathyLevel: wsMap.empathy ?? 'low',
             initiativeLevel: wsMap.initiative ?? 'low',
           };
+          if (!isQuickResult) {
+            const aptMap = Object.fromEntries(
+              scored.aptitudeByArea.map((a) => [a.area, `${a.percent}%`]),
+            );
+            compactAnswersSummary.logicalPct = aptMap.logical ?? '0%';
+            compactAnswersSummary.numericalPct = aptMap.numerical ?? '0%';
+            compactAnswersSummary.verbalPct = aptMap.verbal ?? '0%';
+            compactAnswersSummary.patternPct = aptMap.pattern ?? '0%';
+          }
 
           const topRec = scored.topRecommendations[0];
           const id = await saveAssessmentResultToFirestore({
@@ -912,36 +1499,109 @@ export function CareerAssessmentView({
             ageGroup,
             shareConsent,
             level: scored.level,
+            assessmentType: scored.assessmentType,
+            isIndicative: isQuickResult,
+            statusLabel: scored.statusLabel,
             interestTrack: topRec
               ? `${topRec.familyLabel} (${scored.topInterestDimensions.join(' / ')})`
               : scored.topInterestDimensions.join(' / ') || 'Career-Fit Guidance',
             topClusters: scored.topRecommendations.map((r) => r.familyLabel).slice(0, 3),
             recommendedProgrammeIds: scored.topRecommendations.map((r) => r.programmeId),
             topProgrammeNames: scored.topRecommendations.map((r) => r.programmeName),
-            topMatchPercentages: scored.topRecommendations.map((r) => r.matchPercentage),
-            aptitudeSummary: scored.aptitudeByArea.map((a) => ({
-              area: a.area,
-              label: a.label,
-              percent: a.percent,
-            })),
+            ...(!isQuickResult
+              ? {
+                  topMatchPercentages: scored.topRecommendations.map(
+                    (r) => r.matchPercentage ?? 0,
+                  ),
+                }
+              : {}),
+            fitLevels: scored.topRecommendations.map((r) => r.fitLevel),
+            oneLineReasons: scored.topRecommendations.map((r) => r.oneLineReason),
+            eligibilityStatuses: scored.topRecommendations.map((r) => r.eligibilityStatus),
+            feeDisplays: scored.topRecommendations.map((r) => r.feePerYearDisplay),
+            durationSeconds: elapsedSeconds,
+            upgradedFromQuick: Boolean(upgradedFromAttemptId),
+            ...(!isQuickResult
+              ? {
+                  aptitudeSummary: scored.aptitudeByArea.map((a) => ({
+                    area: a.area,
+                    label: a.label,
+                    percent: a.percent,
+                  })),
+                  interestSummary: scored.interestProfile.map((i) => ({
+                    dimension: i.dimension,
+                    percent: i.percent,
+                  })),
+                }
+              : {}),
             workStyleSummary: scored.workStyleIndicators.map((w) => ({
               style: w.style,
               label: w.label,
               level: w.level,
             })),
-            interestSummary: scored.interestProfile.map((i) => ({
-              dimension: i.dimension,
-              percent: i.percent,
-            })),
             futurePlan,
             answers: compactAnswersSummary,
           });
+          remoteSavedId = id;
           setSavedDocId(id);
         } catch {
           setSaveError('Could not save summary to your account right now.');
         } finally {
           setSavingFirestore(false);
         }
+      }
+
+      // Save to session history & update primary context summary (Detailed wins over Quick)
+      const createdAtIso = new Date().toISOString();
+      const historyEntry: AssessmentHistoryEntry = {
+        id: remoteSavedId || `hist_${Date.now().toString(36)}`,
+        ...(activeAttempt ? { attemptId: activeAttempt.attemptId } : {}),
+        savedDocId: remoteSavedId,
+        assessmentType: scored.assessmentType,
+        statusLabel: scored.statusLabel,
+        isIndicative: isQuickResult,
+        firstName: firstName.trim() || 'Student',
+        ageGroup,
+        shareConsent,
+        storageConsent,
+        level: scored.level,
+        createdAtIso,
+        topProgrammeIds: scored.topRecommendations.map((r) => r.programmeId),
+        topProgrammeNames: scored.topRecommendations.map((r) => r.programmeName),
+        topClusters: scored.topInterestDimensions,
+        fitLevels: scored.topRecommendations.map((r) => r.fitLevel),
+        oneLineReasons: scored.topRecommendations.map((r) => r.oneLineReason),
+        eligibilityStatuses: scored.topRecommendations.map((r) => r.eligibilityStatus),
+        feeDisplays: scored.topRecommendations.map((r) => r.feePerYearDisplay),
+        ...(!isQuickResult
+          ? {
+              matchPercentages: scored.topRecommendations.map(
+                (r) => r.matchPercentage ?? 0,
+              ),
+            }
+          : {}),
+        futurePlan,
+        ...(explanationsList.length > 0 ? { aptitudeExplanations: explanationsList } : {}),
+        resultSnapshot: scored,
+      };
+      const updatedHistory = saveLocalAssessmentHistoryEntry(
+        historyEntry,
+        signedInUser?.uid,
+      );
+      setHistoryEntries(updatedHistory);
+      const primaryEntry = pickPrimaryAssessmentResult(updatedHistory);
+      if (primaryEntry) {
+        if (primaryEntry.resultSnapshot && typeof primaryEntry.resultSnapshot === 'object') {
+          onAssessmentCompleted?.(
+            buildContextSummaryFromResult(
+              primaryEntry.resultSnapshot as CareerFitAssessmentResult,
+            ),
+          );
+        } else {
+          onAssessmentCompleted?.(buildContextSummaryFromHistoryEntry(primaryEntry));
+        }
+      } else {
+        onAssessmentCompleted?.(buildContextSummaryFromResult(scored));
       }
     } catch (err) {
       setSubmitError(
@@ -952,13 +1612,17 @@ export function CareerAssessmentView({
     }
   };
 
-  const aptCount = aptQuestions.length || 20;
-  const sjtCount = sjtQuestions.length || 12;
-  const intOnlyCount = interestItems.length || 15;
-  const prefOnlyCount = preferenceItems.length || 4;
-  const combinedInterestCount = combinedInterestItems.length || intOnlyCount + prefOnlyCount;
+  const aptCount = aptQuestions.length || (activeAssessmentType === 'quick' ? 8 : 20);
+  const sjtCount = sjtQuestions.length || (activeAssessmentType === 'quick' ? 3 : 12);
+  const intOnlyCount = interestItems.length || (activeAssessmentType === 'quick' ? 4 : 15);
+  const prefOnlyCount = preferenceItems.length || (activeAssessmentType === 'quick' ? 0 : 4);
+  const combinedInterestCount =
+    combinedInterestItems.length || (carriedAnsweredCount > 0 ? 0 : intOnlyCount + prefOnlyCount);
 
-  const totalProgressSteps = 2 + aptCount + sjtCount + combinedInterestCount + 1;
+  const totalProgressSteps = Math.max(
+    4,
+    2 + aptCount + sjtCount + combinedInterestCount + 1,
+  );
   const completedSteps = (() => {
     switch (stage) {
       case 'start':
@@ -990,6 +1654,10 @@ export function CareerAssessmentView({
   const currentAptQ = aptQuestions[aptIndex];
   const currentSjtQ = sjtQuestions[sjtIndex];
   const currentInterestEntry = combinedInterestItems[interestIndex];
+  const primaryHistoryEntry = useMemo(
+    () => pickPrimaryAssessmentResult(historyEntries),
+    [historyEntries],
+  );
 
   return (
     <div className="min-h-full bg-slate-50 px-3 py-5 sm:px-6 sm:py-8 dark:bg-slate-950 print:bg-white print:p-0">
@@ -1058,7 +1726,7 @@ export function CareerAssessmentView({
                 disabled={attemptLoading}
                 onClick={() => {
                   reportAbandonIfActive(false);
-                  void handleStartFresh();
+                  void handleStartFresh(activeAssessmentType);
                 }}
                 className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
               >
@@ -1070,8 +1738,19 @@ export function CareerAssessmentView({
 
           {stage !== 'start' && (
             <div className="print:hidden space-y-1.5">
+              {carriedAnsweredCount > 0 && stage !== 'report' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs text-sky-950 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-100">
+                  <span className="font-semibold">
+                    You&apos;ve already answered {carriedAnsweredCount} questions
+                  </span>
+                  <span className="text-[11px] text-sky-800 dark:text-sky-200">
+                    Showing only the {totalRemainingQuestionCount} remaining questions for Detailed Assessment
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 <span>
+                  {activeAssessmentType === 'quick' ? 'Quick Assessment · ' : 'Detailed Assessment · '}
                   {STAGE_LABELS[stage]}
                   {stage === 'aptitude' &&
                     ` · Part 1 · Q${aptIndex + 1}/${aptQuestions.length}`}
@@ -1119,55 +1798,94 @@ export function CareerAssessmentView({
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-800/40 space-y-2">
                 <h3 className="font-display text-base font-bold text-krmu-navy dark:text-white">
-                  Explore which KRMU programmes fit your strengths and goals
+                  Choose your Career-Fit Assessment format
                 </h3>
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  <strong>About 20 to 25 minutes, 47 questions in 4 parts. You can pause between parts.</strong>{' '}
-                  Progress is {signedInUser ? 'saved to your account' : 'saved in your browser'}, and this is{' '}
-                  <strong>guidance only</strong> — never an official admission test or clinical evaluation.
+                  Both assessments use the same verified KRMU question pools, scoring engine, and eligibility filter to recommend your top 3 programmes.{' '}
+                  <strong>Consent is required first</strong> before your responses are scored, and both are{' '}
+                  <strong>{ASSESSMENT_GUIDANCE_DISCLAIMER}</strong>
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
-                  <p className="text-xs font-bold text-krmu-navy dark:text-krmu-gold">
-                    1. Aptitude
+              {/* Two Assessment Selection Cards (Quick highlighted by default) */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedType('quick')}
+                  aria-pressed={selectedType === 'quick'}
+                  className={`flex flex-col justify-between rounded-2xl border-2 p-4 sm:p-5 text-left transition-all ${
+                    selectedType === 'quick'
+                      ? 'border-krmu-navy bg-amber-50/40 shadow-sm ring-1 ring-krmu-navy dark:border-krmu-gold dark:bg-slate-800/70 dark:ring-krmu-gold'
+                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900'
+                  }`}
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-display text-base font-bold text-krmu-navy dark:text-white">
+                        Quick Assessment
+                      </span>
+                      <span className="rounded-md border border-krmu-gold/60 bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                        Default · ~5 mins
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold text-sky-800 dark:text-sky-300">
+                      Fast, indicative results.
+                    </p>
+                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      <strong>15 questions</strong> (8 aptitude with 2 per area, 3 work-style, 4 interest items), plus your academic eligibility inputs.
+                    </p>
+                  </div>
+                  <p className="mt-3 border-t border-slate-200/80 pt-2.5 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                    Output: 1-page indicative summary with fit levels (Strong / Good / Possible fit). Can be upgraded later without repeating answered questions.
                   </p>
-                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
-                    20 timed questions (45s each) — 5 each across logical, numerical, verbal, and pattern reasoning.
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedType('detailed')}
+                  aria-pressed={selectedType === 'detailed'}
+                  className={`flex flex-col justify-between rounded-2xl border-2 p-4 sm:p-5 text-left transition-all ${
+                    selectedType === 'detailed'
+                      ? 'border-krmu-navy bg-amber-50/40 shadow-sm ring-1 ring-krmu-navy dark:border-krmu-gold dark:bg-slate-800/70 dark:ring-krmu-gold'
+                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900'
+                  }`}
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-display text-base font-bold text-krmu-navy dark:text-white">
+                        Detailed Assessment
+                      </span>
+                      <span className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+                        Best Result · ~20–25 mins
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                      Deeper, more reliable results.
+                    </p>
+                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      <strong>51 shuffled questions</strong> (20 aptitude with 5 per area, 12 work-style, 15 interest items, 4 preference items), plus eligibility inputs.
+                    </p>
+                  </div>
+                  <p className="mt-3 border-t border-slate-200/80 pt-2.5 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                    Output: Full 2–3 page report with match percentages, aptitude &amp; interest charts, qualitative work-style indicators, and next steps.
                   </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
-                  <p className="text-xs font-bold text-krmu-navy dark:text-krmu-gold">
-                    2. Work-style
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
-                    12 campus scenarios exploring teamwork, self-control, empathy, and initiative.
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
-                  <p className="text-xs font-bold text-krmu-navy dark:text-krmu-gold">
-                    3. Interests
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
-                    15 forced-choice activity pairs exploring People, Data, Things, and Ideas.
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
-                  <p className="text-xs font-bold text-krmu-navy dark:text-krmu-gold">
-                    4. Preferences &amp; Plan
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
-                    4 work-style preference items plus your future career and campus plan.
-                  </p>
-                </div>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5 text-xs dark:border-emerald-800/60 dark:bg-emerald-950/30">
+                <span className="font-semibold text-emerald-950 dark:text-emerald-200">
+                  {RECOMMENDED_ASSESSMENT_NOTE}
+                </span>
+                <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Requires consent in Stage 1 · Pause &amp; resume anytime
+                </span>
               </div>
 
               {savedDraft && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-krmu-gold/50 bg-krmu-gold-soft/60 p-4 dark:border-amber-700/60 dark:bg-amber-950/30">
                   <div className="text-xs">
                     <p className="font-bold text-krmu-navy dark:text-amber-200">
-                      Saved progress found ({STAGE_LABELS[savedDraft.stage]})
+                      Saved {savedDraft.assessmentType === 'quick' ? 'Quick' : 'Detailed'} progress found ({STAGE_LABELS[savedDraft.stage]})
                     </p>
                     <p className="text-[11px] text-slate-600 dark:text-slate-300">
                       Last saved on{' '}
@@ -1195,19 +1913,109 @@ export function CareerAssessmentView({
                 <button
                   type="button"
                   disabled={attemptLoading}
-                  onClick={() => void handleStartFresh()}
+                  onClick={() => void handleStartFresh(selectedType)}
                   className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-krmu-navy px-5 py-2.5 text-xs font-semibold text-white hover:bg-krmu-navy-light disabled:opacity-50 dark:bg-krmu-gold dark:text-slate-950 dark:hover:bg-krmu-gold-hover"
                 >
                   <span>
                     {attemptLoading
                       ? 'Preparing Questions...'
-                      : savedDraft
-                        ? 'Start New Assessment'
-                        : 'Begin Assessment'}
+                      : selectedType === 'quick'
+                        ? 'Begin Quick Assessment'
+                        : 'Begin Detailed Assessment'}
                   </span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
+
+              {/* Assessment History List */}
+              {historyEntries.length > 0 && (
+                <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                      Your Assessment History
+                    </h4>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {historyEntries.some((h) => h.assessmentType === 'detailed')
+                        ? 'Your latest Detailed Assessment is set as your primary Career-Fit profile.'
+                        : 'Showing Quick Assessment history (Indicative).'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {historyEntries.map((entry) => {
+                      const isPrimary = primaryHistoryEntry?.id === entry.id;
+                      const isEntryQuick = entry.assessmentType === 'quick';
+                      const formattedDate = entry.createdAtIso
+                        ? new Date(entry.createdAtIso).toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })
+                        : 'Recent';
+                      return (
+                        <div
+                          key={entry.id}
+                          className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-800/40"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                  isEntryQuick
+                                    ? 'bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200'
+                                    : 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200'
+                                }`}
+                              >
+                                {isEntryQuick ? 'Quick · Indicative' : 'Detailed'}
+                              </span>
+                              {isPrimary && (
+                                <span className="rounded bg-krmu-navy px-2 py-0.5 text-[10px] font-bold text-krmu-gold dark:bg-krmu-gold dark:text-slate-950">
+                                  Primary Profile
+                                </span>
+                              )}
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {formattedDate} · {entry.level}
+                              </span>
+                            </div>
+                            <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
+                              Top 3: {entry.topProgrammeNames.slice(0, 3).join(' · ') || 'Saved assessment'}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleViewHistoryEntry(entry)}
+                              className="inline-flex min-h-[34px] items-center rounded-lg border border-slate-200 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                            >
+                              View
+                            </button>
+                            {isEntryQuick && (
+                              <button
+                                type="button"
+                                disabled={attemptLoading}
+                                onClick={() => void handleContinueToDetailed()}
+                                className="inline-flex min-h-[34px] items-center rounded-lg border border-krmu-navy/30 bg-white px-3 py-1 text-[11px] font-semibold text-krmu-navy hover:bg-slate-50 dark:border-krmu-gold/40 dark:bg-slate-900 dark:text-krmu-gold"
+                              >
+                                Continue to Detailed
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={attemptLoading}
+                              onClick={() => void handleStartFresh(entry.assessmentType)}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-slate-900 px-3 py-1 text-[11px] font-semibold text-white hover:bg-slate-700 dark:bg-slate-700"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>Retake</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1568,7 +2376,20 @@ export function CareerAssessmentView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStage('aptitude')}
+                  onClick={() => {
+                    if (aptQuestions.length > 0) {
+                      setAptIndex(0);
+                      setStage('aptitude');
+                    } else if (sjtQuestions.length > 0) {
+                      setSjtIndex(0);
+                      setStage('work_style');
+                    } else if (combinedInterestItems.length > 0) {
+                      setInterestIndex(0);
+                      setStage('interests');
+                    } else {
+                      setStage('future_plan');
+                    }
+                  }}
                   className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-krmu-navy px-5 py-2 text-xs font-semibold text-white dark:bg-krmu-gold dark:text-slate-950"
                 >
                   <span>Start Part 1: Aptitude (Timed)</span>
@@ -1984,8 +2805,20 @@ export function CareerAssessmentView({
               savingFirestore={savingFirestore}
               savedDocId={savedDocId}
               saveError={saveError}
+              primaryNotice={
+                result.assessmentType === 'quick' &&
+                primaryHistoryEntry?.assessmentType === 'detailed'
+                  ? 'Your completed Detailed Assessment is currently active as your primary Career-Fit profile across Kavya, counsellor requests, and insights.'
+                  : null
+              }
+              upgradedFromQuick={Boolean(upgradedFromAttemptId)}
+              onContinueToDetailed={
+                result.assessmentType === 'quick'
+                  ? () => void handleContinueToDetailed()
+                  : undefined
+              }
               onRequestSignIn={onRequestSignIn}
-              onRetake={() => void handleStartFresh()}
+              onRetake={() => void handleStartFresh(result.assessmentType)}
               onAskKavyaAboutProgramme={onAskKavyaAboutProgramme}
               onOpenEligibilityWithIds={onOpenEligibilityWithIds}
             />

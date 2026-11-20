@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
+  AssessmentType,
   ClientAptitudeQuestion,
   ClientAssessmentAttempt,
   ClientInterestQuestion,
@@ -30,17 +31,32 @@ import type { AssessmentAttemptScope } from './scoring.ts';
  * ---------------------------------------------------------------------------
  * NEVER import this file from React components or browser-bundled modules.
  *
- * Per attempt draw sizes:
- *  - 20 Aptitude questions (5 per area: 2 easy, 2 medium, 1 hard)
- *  - 12 Work-style (SJT) scenarios (stratified across categories)
- *  - 15 Interest forced-choice items (balanced across People/Data/Things/Ideas)
- *  -  4 Preference items (2 Creative vs Structured + 2 Leader vs Specialist)
+ * Attempt draw sizes:
+ *  - Quick Assessment (15 questions):
+ *    -  8 Aptitude questions (2 per area: 1 easy, 1 medium)
+ *    -  3 Work-style (SJT) scenarios (distinct categories)
+ *    -  4 Interest forced-choice items (covering People/Data/Things/Ideas)
+ *    -  0 Preference items
+ *  - Detailed Assessment (51 questions):
+ *    - 20 Aptitude questions (5 per area: 2 easy, 2 medium, 1 hard)
+ *    - 12 Work-style (SJT) scenarios (stratified across categories)
+ *    - 15 Interest forced-choice items (balanced across People/Data/Things/Ideas)
+ *    -  4 Preference items (2 Creative vs Structured + 2 Leader vs Specialist)
  *
  * Shuffles both question order within every section AND option order per question,
  * preserving each option's canonical `id` ('A'|'B'|'C'|'D') so scoring works by id.
  */
 
-export const ATTEMPT_SECTION_SIZES = {
+export const QUICK_ATTEMPT_SECTION_SIZES = {
+  aptitudePerArea: 2,
+  aptitudeTotal: 8,
+  sjtTotal: 3,
+  interestTotal: 4,
+  preferencePerDimension: 0,
+  preferenceTotal: 0,
+} as const;
+
+export const DETAILED_ATTEMPT_SECTION_SIZES = {
   aptitudePerArea: 5,
   aptitudeTotal: 20,
   sjtTotal: 12,
@@ -49,10 +65,24 @@ export const ATTEMPT_SECTION_SIZES = {
   preferenceTotal: 4,
 } as const;
 
+export const ATTEMPT_SECTION_SIZES = DETAILED_ATTEMPT_SECTION_SIZES;
+
 export const DISPLAY_OPTION_LETTERS: readonly OptionLetter[] = ['A', 'B', 'C', 'D'];
+
+export interface CarriedAttemptSeed {
+  attemptId?: string;
+  aptitudeQuestionIds?: readonly string[];
+  sjtQuestionIds?: readonly string[];
+  interestQuestionIds?: readonly string[];
+  preferenceQuestionIds?: readonly string[];
+  optionOrderByQuestionId?: Record<string, OptionLetter[]>;
+}
 
 export interface ServerAssessmentAttemptRecord {
   attemptId: string;
+  assessmentType: AssessmentType;
+  upgradedFromAttemptId?: string | null;
+  carriedQuestionIds?: string[];
   seed: number;
   userKey: string | null;
   createdAtIso: string;
@@ -62,6 +92,10 @@ export interface ServerAssessmentAttemptRecord {
   interestQuestionIds: string[];
   preferenceQuestionIds: string[];
   optionOrderByQuestionId: Record<string, OptionLetter[]>;
+}
+
+export function normalizeAssessmentType(raw?: unknown): AssessmentType {
+  return raw === 'quick' ? 'quick' : 'detailed';
 }
 
 export function createSeededRng(seed: number): () => number {
@@ -90,6 +124,7 @@ function drawUniquePrioritizingFresh<T extends { id: string }>(
   alreadySelectedIds: Set<string>,
   rng: () => number,
 ): T[] {
+  if (count <= 0) return [];
   const available = pool.filter((q) => !alreadySelectedIds.has(q.id));
   const fresh = shuffleWithRng(
     available.filter((q) => !previousIds.has(q.id)),
@@ -110,27 +145,63 @@ function drawUniquePrioritizingFresh<T extends { id: string }>(
 }
 
 function drawAptitudeQuestions(
+  assessmentType: AssessmentType,
   previousIds: ReadonlySet<string>,
   rng: () => number,
+  carriedAptitudeIds: readonly string[] = [],
 ): AptitudeQuestion[] {
+  const perArea =
+    assessmentType === 'quick'
+      ? QUICK_ATTEMPT_SECTION_SIZES.aptitudePerArea
+      : DETAILED_ATTEMPT_SECTION_SIZES.aptitudePerArea;
+
+  const targetDifficulties: Array<{ difficulty: DifficultyLevel; count: number }> =
+    assessmentType === 'quick'
+      ? [
+          { difficulty: 'easy', count: 1 },
+          { difficulty: 'medium', count: 1 },
+        ]
+      : [
+          { difficulty: 'easy', count: 2 },
+          { difficulty: 'medium', count: 2 },
+          { difficulty: 'hard', count: 1 },
+        ];
+
+  const aptById = new Map(APTITUDE_QUESTIONS.map((q) => [q.id, q]));
   const chosenIds = new Set<string>();
-  const picked: AptitudeQuestion[] = [];
-  const targetDifficulties: Array<{ difficulty: DifficultyLevel; count: number }> = [
-    { difficulty: 'easy', count: 2 },
-    { difficulty: 'medium', count: 2 },
-    { difficulty: 'hard', count: 1 },
-  ];
+  const carriedQuestions: AptitudeQuestion[] = [];
+  for (const id of carriedAptitudeIds) {
+    const q = aptById.get(id);
+    if (q && !chosenIds.has(q.id)) {
+      chosenIds.add(q.id);
+      carriedQuestions.push(q);
+    }
+  }
+
+  const newlyPicked: AptitudeQuestion[] = [];
 
   for (const area of APTITUDE_AREAS) {
+    const carriedInArea = carriedQuestions.filter((q) => q.area === area);
+    const neededInArea = Math.max(0, perArea - carriedInArea.length);
+    if (neededInArea === 0) continue;
+
     const areaPool = APTITUDE_QUESTIONS.filter((q) => q.area === area);
     const areaPicked: AptitudeQuestion[] = [];
 
     for (const bucket of targetDifficulties) {
+      const alreadyInBucket = carriedInArea.filter(
+        (q) => q.difficulty === bucket.difficulty,
+      ).length;
+      const bucketNeed = Math.min(
+        Math.max(0, bucket.count - alreadyInBucket),
+        neededInArea - areaPicked.length,
+      );
+      if (bucketNeed <= 0) continue;
       const bucketPool = areaPool.filter((q) => q.difficulty === bucket.difficulty);
       areaPicked.push(
         ...drawUniquePrioritizingFresh(
           bucketPool,
-          bucket.count,
+          bucketNeed,
           previousIds,
           chosenIds,
           rng,
@@ -138,11 +209,11 @@ function drawAptitudeQuestions(
       );
     }
 
-    if (areaPicked.length < ATTEMPT_SECTION_SIZES.aptitudePerArea) {
+    if (areaPicked.length < neededInArea) {
       areaPicked.push(
         ...drawUniquePrioritizingFresh(
           areaPool,
-          ATTEMPT_SECTION_SIZES.aptitudePerArea - areaPicked.length,
+          neededInArea - areaPicked.length,
           previousIds,
           chosenIds,
           rng,
@@ -150,17 +221,41 @@ function drawAptitudeQuestions(
       );
     }
 
-    picked.push(...areaPicked.slice(0, ATTEMPT_SECTION_SIZES.aptitudePerArea));
+    newlyPicked.push(...areaPicked.slice(0, neededInArea));
   }
 
-  return shuffleWithRng(picked, rng);
+  if (carriedQuestions.length > 0) {
+    return [...carriedQuestions, ...shuffleWithRng(newlyPicked, rng)];
+  }
+  return shuffleWithRng(newlyPicked, rng);
 }
 
 function drawSjtScenarios(
+  assessmentType: AssessmentType,
   previousIds: ReadonlySet<string>,
   rng: () => number,
+  carriedSjtIds: readonly string[] = [],
 ): SituationalJudgementItem[] {
+  const targetTotal =
+    assessmentType === 'quick'
+      ? QUICK_ATTEMPT_SECTION_SIZES.sjtTotal
+      : DETAILED_ATTEMPT_SECTION_SIZES.sjtTotal;
+
+  const sjtById = new Map(SJT_QUESTIONS.map((q) => [q.id, q]));
   const chosenIds = new Set<string>();
+  const carriedQuestions: SituationalJudgementItem[] = [];
+  for (const id of carriedSjtIds) {
+    const q = sjtById.get(id);
+    if (q && !chosenIds.has(q.id)) {
+      chosenIds.add(q.id);
+      carriedQuestions.push(q);
+    }
+  }
+
+  if (carriedQuestions.length >= targetTotal) {
+    return carriedQuestions.slice(0, targetTotal);
+  }
+
   const byCategory = new Map<string, SituationalJudgementItem[]>();
   for (const item of SJT_QUESTIONS) {
     const list = byCategory.get(item.category) ?? [];
@@ -168,29 +263,48 @@ function drawSjtScenarios(
     byCategory.set(item.category, list);
   }
 
-  const categories = Array.from(byCategory.keys());
-  const perCategory = Math.floor(
-    ATTEMPT_SECTION_SIZES.sjtTotal / Math.max(1, categories.length),
-  );
-  const picked: SituationalJudgementItem[] = [];
+  const categories = shuffleWithRng(Array.from(byCategory.keys()), rng);
+  const newlyPicked: SituationalJudgementItem[] = [];
 
-  for (const cat of categories) {
-    picked.push(
-      ...drawUniquePrioritizingFresh(
-        byCategory.get(cat) ?? [],
-        perCategory,
-        previousIds,
-        chosenIds,
-        rng,
-      ),
-    );
+  if (assessmentType === 'quick' && carriedQuestions.length === 0) {
+    for (const cat of categories) {
+      if (newlyPicked.length >= targetTotal) break;
+      newlyPicked.push(
+        ...drawUniquePrioritizingFresh(
+          byCategory.get(cat) ?? [],
+          1,
+          previousIds,
+          chosenIds,
+          rng,
+        ),
+      );
+    }
+  } else {
+    const targetPerCategory = Math.floor(targetTotal / Math.max(1, categories.length));
+    for (const cat of categories) {
+      const remainingTotal = targetTotal - carriedQuestions.length - newlyPicked.length;
+      if (remainingTotal <= 0) break;
+      const alreadyInCat = carriedQuestions.filter((q) => q.category === cat).length;
+      const needInCat = Math.min(Math.max(0, targetPerCategory - alreadyInCat), remainingTotal);
+      if (needInCat <= 0) continue;
+      newlyPicked.push(
+        ...drawUniquePrioritizingFresh(
+          byCategory.get(cat) ?? [],
+          needInCat,
+          previousIds,
+          chosenIds,
+          rng,
+        ),
+      );
+    }
   }
 
-  if (picked.length < ATTEMPT_SECTION_SIZES.sjtTotal) {
-    picked.push(
+  const remainingNeeded = targetTotal - carriedQuestions.length - newlyPicked.length;
+  if (remainingNeeded > 0) {
+    newlyPicked.push(
       ...drawUniquePrioritizingFresh(
         SJT_QUESTIONS,
-        ATTEMPT_SECTION_SIZES.sjtTotal - picked.length,
+        remainingNeeded,
         previousIds,
         chosenIds,
         rng,
@@ -198,15 +312,40 @@ function drawSjtScenarios(
     );
   }
 
-  return shuffleWithRng(picked.slice(0, ATTEMPT_SECTION_SIZES.sjtTotal), rng);
+  if (carriedQuestions.length > 0) {
+    return [...carriedQuestions, ...shuffleWithRng(newlyPicked, rng)].slice(0, targetTotal);
+  }
+  return shuffleWithRng(newlyPicked.slice(0, targetTotal), rng);
 }
 
 function drawInterestItems(
+  assessmentType: AssessmentType,
   previousIds: ReadonlySet<string>,
   rng: () => number,
+  carriedInterestIds: readonly string[] = [],
 ): InterestForcedChoiceItem[] {
+  const targetTotal =
+    assessmentType === 'quick'
+      ? QUICK_ATTEMPT_SECTION_SIZES.interestTotal
+      : DETAILED_ATTEMPT_SECTION_SIZES.interestTotal;
+
+  const intById = new Map(INTEREST_FORCED_CHOICE_QUESTIONS.map((q) => [q.id, q]));
   const chosenIds = new Set<string>();
+  const carriedQuestions: InterestForcedChoiceItem[] = [];
+  for (const id of carriedInterestIds) {
+    const q = intById.get(id);
+    if (q && !chosenIds.has(q.id)) {
+      chosenIds.add(q.id);
+      carriedQuestions.push(q);
+    }
+  }
+
+  if (carriedQuestions.length >= targetTotal) {
+    return carriedQuestions.slice(0, targetTotal);
+  }
+
   const byPair = new Map<string, InterestForcedChoiceItem[]>();
+  const pairCountSelected = new Map<string, number>();
 
   for (const item of INTEREST_FORCED_CHOICE_QUESTIONS) {
     const mapping = INTEREST_OPTION_MAPPINGS[item.id];
@@ -216,15 +355,72 @@ function drawInterestItems(
     byPair.set(key, list);
   }
 
-  const picked: InterestForcedChoiceItem[] = [];
+  for (const item of carriedQuestions) {
+    const mapping = INTEREST_OPTION_MAPPINGS[item.id];
+    const key = mapping ? [mapping.A, mapping.B].sort().join('|') : 'unknown';
+    pairCountSelected.set(key, (pairCountSelected.get(key) ?? 0) + 1);
+  }
+
+  const newlyPicked: InterestForcedChoiceItem[] = [];
+
+  if (assessmentType === 'quick' && carriedQuestions.length === 0) {
+    // Cover all 4 People/Data/Things/Ideas dimensions cleanly across 4 items
+    const seedPairs = rng() < 0.5 ? ['Data|People', 'Ideas|Things'] : ['Ideas|People', 'Data|Things'];
+    for (const pairKey of seedPairs) {
+      newlyPicked.push(
+        ...drawUniquePrioritizingFresh(
+          byPair.get(pairKey) ?? [],
+          1,
+          previousIds,
+          chosenIds,
+          rng,
+        ),
+      );
+    }
+    const extraPairs = shuffleWithRng(
+      Array.from(byPair.keys()).filter((k) => !seedPairs.includes(k)),
+      rng,
+    );
+    for (const pairKey of extraPairs) {
+      if (newlyPicked.length >= targetTotal) break;
+      newlyPicked.push(
+        ...drawUniquePrioritizingFresh(
+          byPair.get(pairKey) ?? [],
+          1,
+          previousIds,
+          chosenIds,
+          rng,
+        ),
+      );
+    }
+    const deficit = targetTotal - newlyPicked.length;
+    if (deficit > 0) {
+      newlyPicked.push(
+        ...drawUniquePrioritizingFresh(
+          INTEREST_FORCED_CHOICE_QUESTIONS,
+          deficit,
+          previousIds,
+          chosenIds,
+          rng,
+        ),
+      );
+    }
+    return shuffleWithRng(newlyPicked.slice(0, targetTotal), rng);
+  }
+
   const pairKeys = shuffleWithRng(Array.from(byPair.keys()), rng);
 
-  // 2 from each of the 6 dimension pairs = 12 balanced items (6 appearances each)
+  // Target 2 per each of the 6 dimension pairs = 12 balanced items
   for (const key of pairKeys) {
-    picked.push(
+    const remainingCapacity = targetTotal - carriedQuestions.length - newlyPicked.length;
+    if (remainingCapacity <= 0) break;
+    const alreadyForPair = pairCountSelected.get(key) ?? 0;
+    const pairNeed = Math.min(Math.max(0, 2 - alreadyForPair), remainingCapacity);
+    if (pairNeed <= 0) continue;
+    newlyPicked.push(
       ...drawUniquePrioritizingFresh(
         byPair.get(key) ?? [],
-        2,
+        pairNeed,
         previousIds,
         chosenIds,
         rng,
@@ -232,8 +428,7 @@ function drawInterestItems(
     );
   }
 
-  // Remaining 3 items: pick 1 from a complementary pair set if possible to keep appearances ~7-8 each
-  const extraCount = ATTEMPT_SECTION_SIZES.interestTotal - picked.length;
+  const extraCount = targetTotal - carriedQuestions.length - newlyPicked.length;
   if (extraCount > 0) {
     const dimensionCounts: Record<string, number> = {
       People: 0,
@@ -241,7 +436,7 @@ function drawInterestItems(
       Things: 0,
       Ideas: 0,
     };
-    for (const item of picked) {
+    for (const item of [...carriedQuestions, ...newlyPicked]) {
       const mapping = INTEREST_OPTION_MAPPINGS[item.id];
       if (mapping) {
         dimensionCounts[mapping.A] += 1;
@@ -281,7 +476,7 @@ function drawInterestItems(
 
       const nextItem = scored[0];
       chosenIds.add(nextItem.id);
-      picked.push(nextItem);
+      newlyPicked.push(nextItem);
       const mapping = INTEREST_OPTION_MAPPINGS[nextItem.id];
       if (mapping) {
         usedExtraPairs.add([mapping.A, mapping.B].sort().join('|'));
@@ -291,14 +486,38 @@ function drawInterestItems(
     }
   }
 
-  return shuffleWithRng(picked.slice(0, ATTEMPT_SECTION_SIZES.interestTotal), rng);
+  if (carriedQuestions.length > 0) {
+    return [...carriedQuestions, ...shuffleWithRng(newlyPicked, rng)].slice(0, targetTotal);
+  }
+  return shuffleWithRng(newlyPicked.slice(0, targetTotal), rng);
 }
 
 function drawPreferenceItems(
+  assessmentType: AssessmentType,
   previousIds: ReadonlySet<string>,
   rng: () => number,
+  carriedPreferenceIds: readonly string[] = [],
 ): PreferenceQuestionItem[] {
+  if (assessmentType === 'quick') {
+    return [];
+  }
+
+  const targetTotal = DETAILED_ATTEMPT_SECTION_SIZES.preferenceTotal;
+  const prefById = new Map(PREFERENCE_QUESTIONS.map((q) => [q.id, q]));
   const chosenIds = new Set<string>();
+  const carriedQuestions: PreferenceQuestionItem[] = [];
+  for (const id of carriedPreferenceIds) {
+    const q = prefById.get(id);
+    if (q && !chosenIds.has(q.id)) {
+      chosenIds.add(q.id);
+      carriedQuestions.push(q);
+    }
+  }
+
+  if (carriedQuestions.length >= targetTotal) {
+    return carriedQuestions.slice(0, targetTotal);
+  }
+
   const creativePool = PREFERENCE_QUESTIONS.filter(
     (q) => q.dimensionLabel === 'Creative vs Structured',
   );
@@ -306,28 +525,36 @@ function drawPreferenceItems(
     (q) => q.dimensionLabel === 'Leader vs Specialist',
   );
 
-  const picked = [
+  const carriedCreative = carriedQuestions.filter(
+    (q) => q.dimensionLabel === 'Creative vs Structured',
+  ).length;
+  const carriedLeader = carriedQuestions.filter(
+    (q) => q.dimensionLabel === 'Leader vs Specialist',
+  ).length;
+
+  const newlyPicked = [
     ...drawUniquePrioritizingFresh(
       creativePool,
-      ATTEMPT_SECTION_SIZES.preferencePerDimension,
+      Math.max(0, DETAILED_ATTEMPT_SECTION_SIZES.preferencePerDimension - carriedCreative),
       previousIds,
       chosenIds,
       rng,
     ),
     ...drawUniquePrioritizingFresh(
       leaderPool,
-      ATTEMPT_SECTION_SIZES.preferencePerDimension,
+      Math.max(0, DETAILED_ATTEMPT_SECTION_SIZES.preferencePerDimension - carriedLeader),
       previousIds,
       chosenIds,
       rng,
     ),
   ];
 
-  if (picked.length < ATTEMPT_SECTION_SIZES.preferenceTotal) {
-    picked.push(
+  const remaining = targetTotal - carriedQuestions.length - newlyPicked.length;
+  if (remaining > 0) {
+    newlyPicked.push(
       ...drawUniquePrioritizingFresh(
         PREFERENCE_QUESTIONS,
-        ATTEMPT_SECTION_SIZES.preferenceTotal - picked.length,
+        remaining,
         previousIds,
         chosenIds,
         rng,
@@ -335,15 +562,37 @@ function drawPreferenceItems(
     );
   }
 
-  return shuffleWithRng(picked.slice(0, ATTEMPT_SECTION_SIZES.preferenceTotal), rng);
+  if (carriedQuestions.length > 0) {
+    return [...carriedQuestions, ...shuffleWithRng(newlyPicked, rng)].slice(0, targetTotal);
+  }
+  return shuffleWithRng(newlyPicked.slice(0, targetTotal), rng);
+}
+
+function sanitizeOptionOrder(
+  validOptionIds: readonly OptionLetter[],
+  candidate?: readonly OptionLetter[],
+): OptionLetter[] | null {
+  if (!Array.isArray(candidate) || candidate.length !== validOptionIds.length) {
+    return null;
+  }
+  const expected = new Set(validOptionIds);
+  const seen = new Set<OptionLetter>();
+  for (const id of candidate) {
+    if (!expected.has(id) || seen.has(id)) return null;
+    seen.add(id);
+  }
+  return [...candidate];
 }
 
 export function createAssessmentAttempt(options?: {
+  assessmentType?: AssessmentType;
   seed?: number;
   userKey?: string | null;
   previousQuestionIds?: Iterable<string>;
   attemptId?: string;
+  upgradeFromAttempt?: CarriedAttemptSeed | null;
 }): ServerAssessmentAttemptRecord {
+  const assessmentType = normalizeAssessmentType(options?.assessmentType);
   const seed =
     typeof options?.seed === 'number' && Number.isFinite(options.seed)
       ? (Math.floor(options.seed) >>> 0) || 1
@@ -351,37 +600,59 @@ export function createAssessmentAttempt(options?: {
   const rng = createSeededRng(seed);
   const previousSet = new Set<string>(options?.previousQuestionIds ?? []);
 
-  const aptitude = drawAptitudeQuestions(previousSet, rng);
-  const sjt = drawSjtScenarios(previousSet, rng);
-  const interest = drawInterestItems(previousSet, rng);
-  const preference = drawPreferenceItems(previousSet, rng);
+  const carried = assessmentType === 'detailed' ? options?.upgradeFromAttempt : null;
+  const carriedAptIds = carried?.aptitudeQuestionIds ?? [];
+  const carriedSjtIds = carried?.sjtQuestionIds ?? [];
+  const carriedIntIds = carried?.interestQuestionIds ?? [];
+  const carriedPrefIds = carried?.preferenceQuestionIds ?? [];
+  const carriedOptionOrder = carried?.optionOrderByQuestionId ?? {};
+
+  const aptitude = drawAptitudeQuestions(assessmentType, previousSet, rng, carriedAptIds);
+  const sjt = drawSjtScenarios(assessmentType, previousSet, rng, carriedSjtIds);
+  const interest = drawInterestItems(assessmentType, previousSet, rng, carriedIntIds);
+  const preference = drawPreferenceItems(assessmentType, previousSet, rng, carriedPrefIds);
 
   const optionOrderByQuestionId: Record<string, OptionLetter[]> = {};
 
   for (const q of aptitude) {
-    optionOrderByQuestionId[q.id] = shuffleWithRng(
-      q.options.map((o) => o.id),
-      rng,
-    );
+    const validIds = q.options.map((o) => o.id);
+    optionOrderByQuestionId[q.id] =
+      (carriedAptIds.includes(q.id) &&
+        sanitizeOptionOrder(validIds, carriedOptionOrder[q.id])) ||
+      shuffleWithRng(validIds, rng);
   }
   for (const q of sjt) {
-    optionOrderByQuestionId[q.id] = shuffleWithRng(
-      q.options.map((o) => o.id),
-      rng,
-    );
+    const validIds = q.options.map((o) => o.id);
+    optionOrderByQuestionId[q.id] =
+      (carriedSjtIds.includes(q.id) &&
+        sanitizeOptionOrder(validIds, carriedOptionOrder[q.id])) ||
+      shuffleWithRng(validIds, rng);
   }
   for (const q of interest) {
-    optionOrderByQuestionId[q.id] = shuffleWithRng(
-      q.options.map((o) => o.id),
-      rng,
-    );
+    const validIds = q.options.map((o) => o.id);
+    optionOrderByQuestionId[q.id] =
+      (carriedIntIds.includes(q.id) &&
+        sanitizeOptionOrder(validIds, carriedOptionOrder[q.id])) ||
+      shuffleWithRng(validIds, rng);
   }
   for (const q of preference) {
-    optionOrderByQuestionId[q.id] = shuffleWithRng(
-      q.options.map((o) => o.id),
-      rng,
-    );
+    const validIds = q.options.map((o) => o.id);
+    optionOrderByQuestionId[q.id] =
+      (carriedPrefIds.includes(q.id) &&
+        sanitizeOptionOrder(validIds, carriedOptionOrder[q.id])) ||
+      shuffleWithRng(validIds, rng);
   }
+
+  const carriedQuestionIds = carried
+    ? Array.from(
+        new Set([
+          ...aptitude.filter((q) => carriedAptIds.includes(q.id)).map((q) => q.id),
+          ...sjt.filter((q) => carriedSjtIds.includes(q.id)).map((q) => q.id),
+          ...interest.filter((q) => carriedIntIds.includes(q.id)).map((q) => q.id),
+          ...preference.filter((q) => carriedPrefIds.includes(q.id)).map((q) => q.id),
+        ]),
+      )
+    : undefined;
 
   const attemptId =
     options?.attemptId?.trim() ||
@@ -389,6 +660,9 @@ export function createAssessmentAttempt(options?: {
 
   return {
     attemptId,
+    assessmentType,
+    ...(carried?.attemptId ? { upgradedFromAttemptId: carried.attemptId } : {}),
+    ...(carriedQuestionIds && carriedQuestionIds.length > 0 ? { carriedQuestionIds } : {}),
     seed,
     userKey: options?.userKey ?? null,
     createdAtIso: new Date().toISOString(),
@@ -516,6 +790,13 @@ export function serializeClientAssessmentAttempt(
 
   return {
     attemptId: record.attemptId,
+    assessmentType: normalizeAssessmentType(record.assessmentType),
+    ...(record.upgradedFromAttemptId
+      ? { upgradedFromAttemptId: record.upgradedFromAttemptId }
+      : {}),
+    ...(record.carriedQuestionIds
+      ? { carriedQuestionIds: record.carriedQuestionIds }
+      : {}),
     createdAtIso: record.createdAtIso,
     sections: {
       aptitude,
@@ -558,7 +839,10 @@ export class ServerAssessmentAttemptStore {
       if (parsed.attempts && typeof parsed.attempts === 'object') {
         for (const [id, rec] of Object.entries(parsed.attempts)) {
           if (rec && typeof rec === 'object' && typeof rec.attemptId === 'string') {
-            this.attempts.set(id, rec);
+            this.attempts.set(id, {
+              ...rec,
+              assessmentType: normalizeAssessmentType(rec.assessmentType),
+            });
           }
         }
       }
@@ -609,18 +893,28 @@ export class ServerAssessmentAttemptStore {
     return this.attempts.get(attemptId) ?? null;
   }
 
-  getActiveUncompletedAttempt(userKey: string): ServerAssessmentAttemptRecord | null {
+  getActiveUncompletedAttempt(
+    userKey: string,
+    assessmentType?: AssessmentType,
+  ): ServerAssessmentAttemptRecord | null {
     const activeId = this.activeAttemptByUserKey.get(userKey);
     if (!activeId) return null;
     const record = this.attempts.get(activeId);
     if (!record || record.completed) return null;
+    if (assessmentType && normalizeAssessmentType(record.assessmentType) !== assessmentType) {
+      return null;
+    }
     return record;
   }
 
   createNewAttempt(params: {
     userKey: string | null;
+    assessmentType?: AssessmentType;
     previousAttemptId?: string | null;
+    upgradeFromAttemptId?: string | null;
+    carriedQuickAttempt?: CarriedAttemptSeed | null;
   }): ServerAssessmentAttemptRecord {
+    const assessmentType = normalizeAssessmentType(params.assessmentType);
     const previousIds = new Set<string>();
 
     if (params.userKey) {
@@ -646,9 +940,37 @@ export class ServerAssessmentAttemptStore {
       }
     }
 
+    let upgradeFromAttempt: CarriedAttemptSeed | null = null;
+    if (assessmentType === 'detailed') {
+      const storedQuick = params.upgradeFromAttemptId
+        ? this.attempts.get(params.upgradeFromAttemptId) ?? null
+        : null;
+      if (storedQuick) {
+        upgradeFromAttempt = {
+          attemptId: storedQuick.attemptId,
+          aptitudeQuestionIds: storedQuick.aptitudeQuestionIds,
+          sjtQuestionIds: storedQuick.sjtQuestionIds,
+          interestQuestionIds: storedQuick.interestQuestionIds,
+          preferenceQuestionIds: storedQuick.preferenceQuestionIds,
+          optionOrderByQuestionId: storedQuick.optionOrderByQuestionId,
+        };
+      } else if (params.carriedQuickAttempt) {
+        upgradeFromAttempt = {
+          attemptId: params.upgradeFromAttemptId ?? params.carriedQuickAttempt.attemptId,
+          aptitudeQuestionIds: params.carriedQuickAttempt.aptitudeQuestionIds,
+          sjtQuestionIds: params.carriedQuickAttempt.sjtQuestionIds,
+          interestQuestionIds: params.carriedQuickAttempt.interestQuestionIds,
+          preferenceQuestionIds: params.carriedQuickAttempt.preferenceQuestionIds,
+          optionOrderByQuestionId: params.carriedQuickAttempt.optionOrderByQuestionId,
+        };
+      }
+    }
+
     const record = createAssessmentAttempt({
+      assessmentType,
       userKey: params.userKey,
       previousQuestionIds: previousIds,
+      upgradeFromAttempt,
     });
 
     this.attempts.set(record.attemptId, record);

@@ -72,15 +72,20 @@ service cloud.firestore {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
 
-    function studentLinkMatches(rollNumber) {
-      return isVerifiedUser()
-        && exists(/databases/$(database)/documents/student_links/$(request.auth.uid))
-        && get(/databases/$(database)/documents/student_links/$(request.auth.uid)).data.rollNumber == rollNumber;
-    }
-
     function isVerifiedStudent() {
       return isVerifiedUser()
-        && exists(/databases/$(database)/documents/student_links/$(request.auth.uid));
+        && userDocExists()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('portalUnlocked', false) == true
+        && isNumericRollNumber(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('enrolledRollNumber', ''))
+        && exists(/databases/$(database)/documents/student_links/$(request.auth.uid))
+        && get(/databases/$(database)/documents/student_links/$(request.auth.uid)).data.rollNumber == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('enrolledRollNumber', '')
+        && hasEnrollment(request.auth.uid)
+        && get(/databases/$(database)/documents/enrollments/$(request.auth.uid)).data.verified == true;
+    }
+
+    function studentLinkMatches(rollNumber) {
+      return isVerifiedStudent()
+        && get(/databases/$(database)/documents/student_links/$(request.auth.uid)).data.rollNumber == rollNumber;
     }
 
     function isNumericRollNumber(roll) {
@@ -274,7 +279,8 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'userId', 'name', 'phone', 'email', 'programme', 'query',
-        'situation', 'category', 'status', 'webhookSent', 'createdAtIso',
+        'situation', 'category', 'assessmentType', 'assessmentStatus',
+        'status', 'webhookSent', 'createdAtIso',
         'createdAt', 'updatedAt'
       ])
       && isValidId(data.id)
@@ -287,6 +293,8 @@ service cloud.firestore {
       && data.query is string && data.query.size() >= 1 && data.query.size() <= 1000
       && isValidOptionalString(data, 'situation', 260)
       && isValidOptionalString(data, 'category', 80)
+      && (!('assessmentType' in data) || data.assessmentType in ['quick', 'detailed'])
+      && (!('assessmentStatus' in data) || data.assessmentStatus in ['Indicative', 'Detailed'])
       && data.status in ['Pending', 'Contacted', 'Resolved']
       && data.webhookSent is bool
       && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
@@ -324,8 +332,11 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'userId', 'firstName', 'ageGroup', 'shareConsent',
-        'level', 'interestTrack', 'topClusters', 'recommendedProgrammeIds',
-        'topProgrammeNames', 'topMatchPercentages',
+        'level', 'assessmentType', 'isIndicative', 'statusLabel',
+        'interestTrack', 'topClusters', 'recommendedProgrammeIds',
+        'topProgrammeNames', 'topMatchPercentages', 'fitLevels',
+        'oneLineReasons', 'eligibilityStatuses', 'feeDisplays',
+        'durationSeconds', 'upgradedFromQuick',
         'aptitudeSummary', 'workStyleSummary', 'interestSummary',
         'futurePlan', 'answers', 'createdAtIso', 'createdAt'
       ])
@@ -336,6 +347,9 @@ service cloud.firestore {
       && data.ageGroup in ['18_or_older', 'under_18_with_guardian']
       && data.shareConsent is bool
       && data.level in ['UG', 'PG']
+      && (!('assessmentType' in data) || data.assessmentType in ['quick', 'detailed'])
+      && (!('isIndicative' in data) || data.isIndicative is bool)
+      && (!('statusLabel' in data) || data.statusLabel in ['Indicative', 'Detailed'])
       && data.interestTrack is string && data.interestTrack.size() >= 1 && data.interestTrack.size() <= 100
       && data.topClusters is list && data.topClusters.size() >= 1 && data.topClusters.size() <= 5
       && data.topClusters[0] is string
@@ -343,6 +357,12 @@ service cloud.firestore {
       && (data.recommendedProgrammeIds.size() == 0 || data.recommendedProgrammeIds[0] is string)
       && (!('topProgrammeNames' in data) || (data.topProgrammeNames is list && data.topProgrammeNames.size() <= 5))
       && (!('topMatchPercentages' in data) || (data.topMatchPercentages is list && data.topMatchPercentages.size() <= 5))
+      && (!('fitLevels' in data) || (data.fitLevels is list && data.fitLevels.size() <= 5))
+      && (!('oneLineReasons' in data) || (data.oneLineReasons is list && data.oneLineReasons.size() <= 5))
+      && (!('eligibilityStatuses' in data) || (data.eligibilityStatuses is list && data.eligibilityStatuses.size() <= 5))
+      && (!('feeDisplays' in data) || (data.feeDisplays is list && data.feeDisplays.size() <= 5))
+      && (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 7200))
+      && (!('upgradedFromQuick' in data) || data.upgradedFromQuick is bool)
       && (!('aptitudeSummary' in data) || (data.aptitudeSummary is list && data.aptitudeSummary.size() <= 6))
       && (!('workStyleSummary' in data) || (data.workStyleSummary is list && data.workStyleSummary.size() <= 6))
       && (!('interestSummary' in data) || (data.interestSummary is list && data.interestSummary.size() <= 6))
@@ -360,13 +380,15 @@ service cloud.firestore {
         'futurePlan', 'updatedAtIso', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'userId', 'stage', 'firstName', 'ageGroup', 'storageConsent', 'shareConsent',
+        'userId', 'assessmentType', 'stage', 'firstName', 'ageGroup', 'storageConsent', 'shareConsent',
         'level', 'academicInput', 'aptIndex', 'sjtIndex', 'interestIndex',
         'aptitudeAnswers', 'sjtAnswers', 'interestAnswers', 'preferenceAnswers',
-        'futurePlan', 'updatedAtIso', 'updatedAt'
+        'futurePlan', 'startedAtMs', 'upgradedFromAttemptId', 'carriedQuestionIds', 'carriedAnsweredCount',
+        'updatedAtIso', 'updatedAt'
       ])
       && isValidId(data.userId)
       && data.userId == userId
+      && (!('assessmentType' in data) || data.assessmentType in ['quick', 'detailed'])
       && data.stage in ['consent_basics', 'academic', 'aptitude', 'work_style', 'interests', 'future_plan']
       && data.firstName is string && data.firstName.size() <= 80
       && data.ageGroup in ['18_or_older', 'under_18_with_guardian']
@@ -382,6 +404,10 @@ service cloud.firestore {
       && data.interestAnswers is map && data.interestAnswers.size() <= 20
       && data.preferenceAnswers is map && data.preferenceAnswers.size() <= 10
       && data.futurePlan is map && data.futurePlan.size() <= 10
+      && (!('startedAtMs' in data) || data.startedAtMs is number)
+      && (!('upgradedFromAttemptId' in data) || data.upgradedFromAttemptId == null || (data.upgradedFromAttemptId is string && data.upgradedFromAttemptId.size() <= 80))
+      && (!('carriedQuestionIds' in data) || (data.carriedQuestionIds is list && data.carriedQuestionIds.size() <= 60))
+      && (!('carriedAnsweredCount' in data) || (data.carriedAnsweredCount is int && data.carriedAnsweredCount >= 0 && data.carriedAnsweredCount <= 60))
       && data.updatedAtIso is string && data.updatedAtIso.size() >= 10 && data.updatedAtIso.size() <= 40
       && data.updatedAt is timestamp;
     }
@@ -395,6 +421,7 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'shareId', 'ownerUserId', 'firstName', 'level',
+        'assessmentType', 'statusLabel', 'indicativeNote',
         'aptitudeByArea', 'interestProfile', 'workStyleIndicators',
         'topRecommendations', 'revoked', 'revokeProof',
         'createdAtIso', 'expiresAtIso', 'createdAt', 'expiresAt'
@@ -404,6 +431,9 @@ service cloud.firestore {
       && (data.ownerUserId == null || isValidId(data.ownerUserId))
       && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
       && data.level in ['UG', 'PG']
+      && (!('assessmentType' in data) || data.assessmentType in ['quick', 'detailed'])
+      && (!('statusLabel' in data) || data.statusLabel in ['Indicative', 'Detailed'])
+      && isValidOptionalString(data, 'indicativeNote', 160)
       && data.aptitudeByArea is list && data.aptitudeByArea.size() <= 4
       && data.interestProfile is list && data.interestProfile.size() <= 4
       && data.workStyleIndicators is list && data.workStyleIndicators.size() <= 4
@@ -431,7 +461,7 @@ service cloud.firestore {
 
     function isValidAnalyticsEvent(data) {
       return data.keys().hasAll(['eventType', 'createdAt'])
-        && data.keys().hasOnly(['eventType', 'module', 'label', 'createdAt'])
+        && data.keys().hasOnly(['eventType', 'module', 'label', 'assessmentType', 'createdAt'])
         && data.eventType in [
           'module_opened',
           'assessment_started',
@@ -443,6 +473,7 @@ service cloud.firestore {
         ]
         && isValidOptionalString(data, 'module', 64)
         && isValidOptionalString(data, 'label', 80)
+        && (!('assessmentType' in data) || data.assessmentType in ['quick', 'detailed'])
         && data.createdAt is timestamp;
     }
 
@@ -856,7 +887,10 @@ service cloud.firestore {
         'byEligibilityProgrammeOutcome', 'byMatchmakerStream', 'byResolverSituation',
         'byResolverOutcome', 'byDocumentCheckOutcome', 'byTrackerType',
         'byAssessmentSection', 'byAssessmentLevel', 'byAssessmentAbandonedStage',
-        'byRecommendedProgramme', 'byReportAction', 'byStudentLoginStage',
+        'byAssessmentTypeStarted', 'byAssessmentTypeCompleted', 'byAssessmentTypeAbandonedStage',
+        'byAssessmentDurationSecondsSum', 'byAssessmentDurationCount',
+        'byRecommendedProgramme', 'byRecommendedProgrammeByType',
+        'byReportAction', 'byStudentLoginStage',
         'byStudentLoginFailure', 'byCommunityAction', 'byCommunityPostType',
         'byCommunityReportReason', 'byModerationAction', 'byDeleteDataScope'
       ])
@@ -874,7 +908,8 @@ service cloud.firestore {
         'matchmaker_completed', 'resolver_situation_chosen', 'resolver_resolved',
         'resolver_escalated', 'document_check_started', 'document_check_completed',
         'checklist_tracker_created', 'assessment_started', 'assessment_section_reached',
-        'assessment_completed', 'assessment_abandoned', 'programmes_recommended',
+        'assessment_completed', 'assessment_abandoned', 'assessment_upgraded_from_quick',
+        'programmes_recommended',
         'report_downloaded', 'report_shared', 'student_login_attempts',
         'student_login_failures', 'community_joined', 'community_posts',
         'community_reports', 'community_moderation_actions', 'delete_my_data_requests'
@@ -895,7 +930,13 @@ service cloud.firestore {
       && isValidDailyStatsMapField(data, 'byAssessmentSection')
       && isValidDailyStatsMapField(data, 'byAssessmentLevel')
       && isValidDailyStatsMapField(data, 'byAssessmentAbandonedStage')
+      && isValidDailyStatsMapField(data, 'byAssessmentTypeStarted')
+      && isValidDailyStatsMapField(data, 'byAssessmentTypeCompleted')
+      && isValidDailyStatsMapField(data, 'byAssessmentTypeAbandonedStage')
+      && isValidDailyStatsMapField(data, 'byAssessmentDurationSecondsSum')
+      && isValidDailyStatsMapField(data, 'byAssessmentDurationCount')
       && isValidDailyStatsMapField(data, 'byRecommendedProgramme')
+      && isValidDailyStatsMapField(data, 'byRecommendedProgrammeByType')
       && isValidDailyStatsMapField(data, 'byReportAction')
       && isValidDailyStatsMapField(data, 'byStudentLoginStage')
       && isValidDailyStatsMapField(data, 'byStudentLoginFailure')
@@ -1014,14 +1055,38 @@ service cloud.firestore {
               'displayName', 'ageVerified18Plus', 'consentAccepted',
               'portalUnlocked', 'enrolledRollNumber', 'portalUnlockedAtIso', 'updatedAt'
             ])
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny([
+                'portalUnlocked', 'enrolledRollNumber', 'portalUnlockedAtIso'
+              ])
+              // Demo-grade verification: Starter-Tier client-side rule requires atomic enrollment + student_links verification in the same batch.
+              || (
+                incoming().get('portalUnlocked', false) == true
+                && isNumericRollNumber(incoming().get('enrolledRollNumber', ''))
+                && hasEnrollment(userId)
+                && getAfter(/databases/$(database)/documents/enrollments/$(userId)).data.verified == true
+                && existsAfter(/databases/$(database)/documents/student_links/$(userId))
+                && getAfter(/databases/$(database)/documents/student_links/$(userId)).data.rollNumber == incoming().get('enrolledRollNumber', '')
+              )
+              || (
+                incoming().get('portalUnlocked', false) == false
+                && incoming().get('enrolledRollNumber', null) == null
+                && (!('portalUnlockedAtIso' in incoming()) || incoming().portalUnlockedAtIso == null)
+              )
+            )
           )
         );
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
 
-      // User-scoped in-app notifications (Starter Tier client-side notifications)
+      // User-scoped in-app notifications (Starter Tier client-side notifications; readable only by verified students/staff/mods/admins)
       match /notifications/{notificationId} {
-        allow get: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId);
+        allow get: if isValidId(userId)
+          && isValidId(notificationId)
+          && isOwner(userId)
+          && (isVerifiedStudent() || isModeratorOrStaffOrAdmin());
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && (isVerifiedStudent() || isModeratorOrStaffOrAdmin());
         allow create: if isValidId(userId)
           && isValidId(notificationId)
           && isCommunityParticipant()
@@ -1036,10 +1101,14 @@ service cloud.firestore {
         allow update: if isValidId(userId)
           && isValidId(notificationId)
           && isOwner(userId)
+          && (isVerifiedStudent() || isModeratorOrStaffOrAdmin())
           && isValidUserNotification(incoming())
           && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
           && incoming().read is bool;
-        allow delete: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+        allow delete: if isValidId(userId)
+          && isValidId(notificationId)
+          && isOwner(userId)
+          && (isVerifiedStudent() || isModeratorOrStaffOrAdmin());
       }
     }
 
@@ -1240,6 +1309,7 @@ service cloud.firestore {
       allow create: if isValidId(userId)
         && isOwner(userId)
         && isValidEnrollmentDoc(incoming(), userId)
+        && incoming().verified == false
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
@@ -1248,13 +1318,38 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().verified == false
+          )
+          || (
+            existing().verified == true
+            && incoming().verified == true
+            && incoming().rollNumberHash == existing().rollNumberHash
+            && incoming().codeSalt == existing().codeSalt
+          )
+          // Demo-grade verification: transitioning verified false -> true requires atomic user + student_links match
+          || (
+            existing().verified == false
+            && incoming().verified == true
+            && existing().rollNumberHash.size() == 64
+            && existing().codeSalt.size() == 32
+            && incoming().rollNumberHash == existing().rollNumberHash
+            && incoming().codeSalt == existing().codeSalt
+            && existsAfter(/databases/$(database)/documents/users/$(userId))
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.get('portalUnlocked', false) == true
+            && isNumericRollNumber(getAfter(/databases/$(database)/documents/users/$(userId)).data.get('enrolledRollNumber', ''))
+            && existsAfter(/databases/$(database)/documents/student_links/$(userId))
+            && getAfter(/databases/$(database)/documents/student_links/$(userId)).data.rollNumber == getAfter(/databases/$(database)/documents/users/$(userId)).data.get('enrolledRollNumber', '')
+          )
+        );
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
-    // Zero-PII roll number lookup index (verified sign-in required; no list enumeration)
+    // Zero-PII roll number lookup index (verified student/staff/mod/admin only; no list enumeration)
     match /roster_lookup/{rollNumber} {
-      allow get: if isValidId(rollNumber) && isVerifiedUser();
+      allow get: if isValidId(rollNumber) && (isVerifiedStudent() || isModeratorOrStaffOrAdmin());
       allow list: if false;
       allow create: if isValidId(rollNumber)
         && isValidRosterLookup(incoming(), rollNumber)
@@ -1264,6 +1359,7 @@ service cloud.firestore {
           || (
             isVerifiedUser()
             && hasEnrollment(request.auth.uid)
+            && getAfter(/databases/$(database)/documents/enrollments/$(request.auth.uid)).data.verified == true
             && isNumericRollNumber(rollNumber)
             && incoming().isDemo == false
           )
@@ -1277,6 +1373,7 @@ service cloud.firestore {
           || (
             isVerifiedUser()
             && hasEnrollment(request.auth.uid)
+            && getAfter(/databases/$(database)/documents/enrollments/$(request.auth.uid)).data.verified == true
             && isNumericRollNumber(rollNumber)
             && existing().isDemo == false
             && incoming().isDemo == false
@@ -1309,6 +1406,7 @@ service cloud.firestore {
           || (
             isVerifiedUser()
             && hasEnrollment(request.auth.uid)
+            && getAfter(/databases/$(database)/documents/enrollments/$(request.auth.uid)).data.verified == true
             && isNumericRollNumber(rollNumber)
             && incoming().isDemo == false
             && incoming().linkedUid == request.auth.uid
@@ -1333,7 +1431,13 @@ service cloud.firestore {
             && existing().isDemo == false
             && incoming().isDemo == false
             && (existing().linkedUid == null || existing().linkedUid == request.auth.uid)
-            && (incoming().linkedUid == request.auth.uid || incoming().linkedUid == null)
+            && (
+              incoming().linkedUid == null
+              || (
+                incoming().linkedUid == request.auth.uid
+                && getAfter(/databases/$(database)/documents/enrollments/$(request.auth.uid)).data.verified == true
+              )
+            )
           )
         );
       allow delete: if isValidId(rollNumber) && isAdmin();
@@ -1348,6 +1452,13 @@ service cloud.firestore {
         && hasEnrollment(userId)
         && isValidStudentLink(incoming(), userId)
         && incoming().isDemo == false
+        && isNumericRollNumber(incoming().rollNumber)
+        && getAfter(/databases/$(database)/documents/enrollments/$(userId)).data.verified == true
+        && existsAfter(/databases/$(database)/documents/users/$(userId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.get('portalUnlocked', false) == true
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.get('enrolledRollNumber', '') == incoming().rollNumber
+        && rosterExistsAfter(incoming().rollNumber)
+        && rosterDocAfter(incoming().rollNumber).linkedUid == userId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
@@ -1356,6 +1467,13 @@ service cloud.firestore {
         && isValidStudentLink(incoming(), userId)
         && incoming().userId == existing().userId
         && incoming().isDemo == false
+        && isNumericRollNumber(incoming().rollNumber)
+        && getAfter(/databases/$(database)/documents/enrollments/$(userId)).data.verified == true
+        && existsAfter(/databases/$(database)/documents/users/$(userId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.get('portalUnlocked', false) == true
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.get('enrolledRollNumber', '') == incoming().rollNumber
+        && rosterExistsAfter(incoming().rollNumber)
+        && rosterDocAfter(incoming().rollNumber).linkedUid == userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -1377,10 +1495,12 @@ service cloud.firestore {
             && hasEnrollment(request.auth.uid)
             && isNumericRollNumber(rollNumber)
             && incoming().isDemo == false
-            && (
-              studentLinkMatches(rollNumber)
-              || (rosterExists(rollNumber) && rosterDoc(rollNumber).linkedUid == request.auth.uid)
-            )
+            && getAfter(/databases/$(database)/documents/enrollments/$(request.auth.uid)).data.verified == true
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('portalUnlocked', false) == true
+            && existsAfter(/databases/$(database)/documents/student_links/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/student_links/$(request.auth.uid)).data.rollNumber == rollNumber
+            && rosterExistsAfter(rollNumber)
+            && rosterDocAfter(rollNumber).linkedUid == request.auth.uid
           )
         );
       allow update: if isValidId(rollNumber)
@@ -1391,15 +1511,11 @@ service cloud.firestore {
         && (
           isStaffOrAdmin()
           || (
-            isVerifiedUser()
-            && hasEnrollment(request.auth.uid)
+            isVerifiedStudent()
             && isNumericRollNumber(rollNumber)
             && existing().isDemo == false
             && incoming().isDemo == false
-            && (
-              studentLinkMatches(rollNumber)
-              || (rosterExists(rollNumber) && rosterDoc(rollNumber).linkedUid == request.auth.uid)
-            )
+            && studentLinkMatches(rollNumber)
           )
         );
       allow delete: if isValidId(rollNumber) && isAdmin();

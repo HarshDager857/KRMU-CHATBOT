@@ -121,6 +121,12 @@ export function parseModelOutput(rawText: string, isStreaming = false): ParsedMo
     }
   }
 
+  // Defensively strip any [[OPEN...]] module trigger tags so they never reach visible chat
+  working = working.replace(/\[\[OPEN[a-zA-Z0-9_:-]*(?:\s*:\s*[^\]]*)?\]\]/gi, '');
+  if (!isStreaming) {
+    working = working.replace(/\[\[OPEN[^\]]*$/gi, '');
+  }
+
   // While streaming, strip any partial trailing `[[...` that hasn't closed yet
   if (isStreaming) {
     const partialTagIdx = working.lastIndexOf('[[');

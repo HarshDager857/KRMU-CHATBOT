@@ -923,127 +923,266 @@ export function StaffPanel({
           {/* Assessment insights (Consented summaries only) */}
           {assessmentInsights && (
             <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 uppercase tracking-wide dark:text-slate-300">
                   <Compass className="h-3.5 w-3.5 text-krmu-navy dark:text-krmu-gold" />
-                  <span>Assessment insights (Consented summaries only)</span>
+                  <span>Assessment insights (Quick &amp; Detailed · Privacy-safe)</span>
                 </p>
                 <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                  Only students who opted into admissions sharing appear below
+                  Counters contain zero PII · Shared summaries reflect consented reports only
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-                <div className="grid grid-cols-2 gap-2 lg:col-span-4">
-                  <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-800/50">
-                    <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                      Consented reports
-                    </p>
-                    <p className="font-display text-lg font-bold text-krmu-navy tabular-nums dark:text-white">
-                      {assessmentInsights.consentedCount}
-                    </p>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-800/50">
-                    <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                      Completion rate
-                    </p>
-                    <p className="font-display text-lg font-bold text-krmu-navy tabular-nums dark:text-white">
-                      {assessmentInsights.completionRatePercent !== null
-                        ? `${assessmentInsights.completionRatePercent}%`
-                        : '—'}
-                    </p>
-                    <p className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
-                      {assessmentInsights.completedCount}/{assessmentInsights.startedCount} started
-                    </p>
-                  </div>
+              {/* Overall counters + Quick -> Detailed continuation rate */}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-800/50">
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    Consented reports
+                  </p>
+                  <p className="font-display text-lg font-bold text-krmu-navy tabular-nums dark:text-white">
+                    {assessmentInsights.consentedCount}
+                  </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-2.5 lg:col-span-4 dark:border-slate-700 dark:bg-slate-800/50">
-                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-                    Most recommended programmes
+                <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-800/50">
+                  <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    Overall completion rate
                   </p>
-                  {assessmentInsights.mostRecommendedProgrammes.length === 0 ? (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      No consented recommendations recorded yet.
-                    </p>
-                  ) : (
-                    <div className="space-y-1">
-                      {assessmentInsights.mostRecommendedProgrammes.map((prog) => {
-                        const maxProgCount =
-                          assessmentInsights.mostRecommendedProgrammes[0]?.count || 1;
-                        return (
-                          <div key={prog.programmeId} className="space-y-0.5">
-                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="truncate font-medium text-slate-800 dark:text-slate-100">
-                                {prog.programmeName}
-                              </span>
-                              <span className="shrink-0 font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
-                                {prog.count}
-                              </span>
+                  <p className="font-display text-lg font-bold text-krmu-navy tabular-nums dark:text-white">
+                    {assessmentInsights.completionRatePercent !== null
+                      ? `${assessmentInsights.completionRatePercent}%`
+                      : '—'}
+                  </p>
+                  <p className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                    {assessmentInsights.completedCount}/{assessmentInsights.startedCount} started
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-2.5 py-2 dark:border-amber-800/50 dark:bg-amber-950/30">
+                  <p className="text-[10px] font-medium text-amber-900 dark:text-amber-200">
+                    Quick → Detailed continuation
+                  </p>
+                  <p className="font-display text-lg font-bold text-krmu-navy tabular-nums dark:text-amber-100">
+                    {assessmentInsights.quickToDetailedSharePercent !== null
+                      ? `${assessmentInsights.quickToDetailedSharePercent}%`
+                      : '—'}
+                  </p>
+                  <p className="font-mono text-[10px] text-amber-800/90 tabular-nums dark:text-amber-300">
+                    {assessmentInsights.quickToDetailedUpgradeCount} continued from Quick
+                  </p>
+                </div>
+              </div>
+
+              {/* Quick vs Detailed side-by-side funnel & timing */}
+              <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {(
+                  [
+                    {
+                      key: 'quick' as const,
+                      title: 'Quick Assessment (Indicative)',
+                      subtitle: '15 questions · ~5 min',
+                      metrics: assessmentInsights.byType.quick,
+                    },
+                    {
+                      key: 'detailed' as const,
+                      title: 'Detailed Assessment (Full Report)',
+                      subtitle: '51 questions · ~20–25 min',
+                      metrics: assessmentInsights.byType.detailed,
+                    },
+                  ] as const
+                ).map(({ key, title, subtitle, metrics }) => {
+                  const avgSec = metrics.avgDurationSeconds;
+                  const formattedAvgTime =
+                    avgSec === null
+                      ? '—'
+                      : avgSec >= 60
+                        ? `${Math.floor(avgSec / 60)}m ${avgSec % 60}s`
+                        : `${avgSec}s`;
+                  return (
+                    <div
+                      key={key}
+                      className="rounded-lg border border-slate-200/80 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-800/50"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <p className="text-[11px] font-semibold text-krmu-navy dark:text-white">
+                          {title}
+                        </p>
+                        <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+                          {subtitle}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 grid grid-cols-4 gap-1.5">
+                        <div className="rounded bg-white px-2 py-1.5 dark:bg-slate-900">
+                          <p className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
+                            Starts
+                          </p>
+                          <p className="font-mono text-xs font-bold text-slate-800 tabular-nums dark:text-white">
+                            {metrics.startedCount}
+                          </p>
+                        </div>
+                        <div className="rounded bg-white px-2 py-1.5 dark:bg-slate-900">
+                          <p className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
+                            Completions
+                          </p>
+                          <p className="font-mono text-xs font-bold text-slate-800 tabular-nums dark:text-white">
+                            {metrics.completedCount}
+                          </p>
+                        </div>
+                        <div className="rounded bg-white px-2 py-1.5 dark:bg-slate-900">
+                          <p className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
+                            Completion
+                          </p>
+                          <p className="font-mono text-xs font-bold text-slate-800 tabular-nums dark:text-white">
+                            {metrics.completionRatePercent !== null
+                              ? `${metrics.completionRatePercent}%`
+                              : '—'}
+                          </p>
+                        </div>
+                        <div className="rounded bg-white px-2 py-1.5 dark:bg-slate-900">
+                          <p className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
+                            Avg. time
+                          </p>
+                          <p className="font-mono text-xs font-bold text-slate-800 tabular-nums dark:text-white">
+                            {formattedAvgTime}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="rounded border border-slate-200/70 bg-white p-2 dark:border-slate-700/70 dark:bg-slate-900">
+                          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                            Drop-off by stage
+                          </p>
+                          {metrics.dropOffByStage.length === 0 ? (
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                              No drop-offs recorded yet.
+                            </p>
+                          ) : (
+                            <ul className="space-y-0.5 text-[10px]">
+                              {metrics.dropOffByStage.map((d) => (
+                                <li
+                                  key={d.stage}
+                                  className="flex items-center justify-between gap-2 text-slate-700 dark:text-slate-200"
+                                >
+                                  <span className="truncate capitalize">
+                                    {d.stage.replace(/_/g, ' ')}
+                                  </span>
+                                  <span className="font-mono font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                                    {d.count}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+
+                        <div className="rounded border border-slate-200/70 bg-white p-2 dark:border-slate-700/70 dark:bg-slate-900">
+                          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                            Top recommended
+                          </p>
+                          {metrics.mostRecommendedProgrammes.length === 0 ? (
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                              No recommendations recorded yet.
+                            </p>
+                          ) : (
+                            <div className="space-y-1">
+                              {metrics.mostRecommendedProgrammes.slice(0, 4).map((prog) => {
+                                const maxCount =
+                                  metrics.mostRecommendedProgrammes[0]?.count || 1;
+                                return (
+                                  <div key={prog.programmeId} className="space-y-0.5">
+                                    <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                                      <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                                        {prog.programmeName}
+                                      </span>
+                                      <span className="shrink-0 font-mono text-slate-500 tabular-nums dark:text-slate-400">
+                                        {prog.count}
+                                      </span>
+                                    </div>
+                                    <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                                      <div
+                                        className="h-full rounded-full bg-krmu-navy dark:bg-krmu-gold"
+                                        style={{
+                                          width: `${Math.round((prog.count / maxCount) * 100)}%`,
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
                             </div>
-                            <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                              <div
-                                className="h-full rounded-full bg-krmu-navy dark:bg-krmu-gold"
-                                style={{
-                                  width: `${Math.round((prog.count / maxProgCount) * 100)}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  )}
-                </div>
+                  );
+                })}
+              </div>
 
-                <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-2.5 lg:col-span-4 dark:border-slate-700 dark:bg-slate-800/50">
-                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-                    Recent consented summaries
+              {/* Recent consented summaries */}
+              <div className="mt-3 rounded-lg border border-slate-200/80 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-800/50">
+                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                  Recent consented summaries (Admissions sharing opted in)
+                </p>
+                {assessmentInsights.recentConsentedSummaries.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    No shared assessment summaries yet.
                   </p>
-                  {assessmentInsights.recentConsentedSummaries.length === 0 ? (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      No shared assessment summaries yet.
-                    </p>
-                  ) : (
-                    <ul className="max-h-28 space-y-1.5 overflow-y-auto pr-1 chat-scroll">
-                      {assessmentInsights.recentConsentedSummaries.map((item) => (
-                        <li
-                          key={item.id}
-                          className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900"
-                        >
-                          <div className="flex items-center justify-between gap-2">
+                ) : (
+                  <ul className="grid max-h-40 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 chat-scroll">
+                    {assessmentInsights.recentConsentedSummaries.map((item) => (
+                      <li
+                        key={item.id}
+                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                             <span className="font-semibold text-slate-800 dark:text-slate-100">
                               {item.firstName} ({item.level})
                             </span>
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                              {item.interestTrack}
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
+                                item.assessmentType === 'quick'
+                                  ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                                  : 'bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200'
+                              }`}
+                            >
+                              {item.statusLabel}
                             </span>
+                            {item.hasQuickAlso && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                Quick in history
+                              </span>
+                            )}
                           </div>
-                          {item.topProgrammeNames.length > 0 && (
-                            <p className="truncate text-[10px] text-slate-600 dark:text-slate-300">
-                              Top: {item.topProgrammeNames.join(', ')}
-                            </p>
-                          )}
-                          {(item.scholarshipNeed || item.hostelNeed) && (
-                            <div className="mt-0.5 flex flex-wrap gap-1">
-                              {item.scholarshipNeed && (
-                                <span className="rounded bg-amber-50 px-1 py-0.5 text-[9px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
-                                  Scholarship info
-                                </span>
-                              )}
-                              {item.hostelNeed && (
-                                <span className="rounded bg-sky-50 px-1 py-0.5 text-[9px] font-semibold text-sky-800 dark:bg-sky-950/50 dark:text-sky-300">
-                                  Hostel info
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {item.interestTrack}
+                          </span>
+                        </div>
+                        {item.topProgrammeNames.length > 0 && (
+                          <p className="mt-0.5 truncate text-[10px] text-slate-600 dark:text-slate-300">
+                            Top: {item.topProgrammeNames.join(', ')}
+                          </p>
+                        )}
+                        {(item.scholarshipNeed || item.hostelNeed) && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {item.scholarshipNeed && (
+                              <span className="rounded bg-amber-50 px-1 py-0.5 text-[9px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                                Scholarship info
+                              </span>
+                            )}
+                            {item.hostelNeed && (
+                              <span className="rounded bg-sky-50 px-1 py-0.5 text-[9px] font-semibold text-sky-800 dark:bg-sky-950/50 dark:text-sky-300">
+                                Hostel info
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
           )}

@@ -104,6 +104,12 @@ export interface AssessmentFuturePlan {
   hostelNeed: boolean;
 }
 
+export type AssessmentType = 'quick' | 'detailed';
+
+export type FitLevel = 'Strong fit' | 'Good fit' | 'Possible fit';
+
+export type AssessmentStatusLabel = 'Indicative' | 'Detailed';
+
 export type AssessmentFlowStage =
   | 'start'
   | 'consent_basics'
@@ -121,11 +127,20 @@ export interface CareerAssessmentSavedDoc {
   ageGroup: AgeAttestation;
   shareConsent: boolean;
   level: 'UG' | 'PG';
+  assessmentType?: AssessmentType;
+  isIndicative?: boolean;
+  statusLabel?: AssessmentStatusLabel;
   interestTrack: string;
   topClusters: string[];
   recommendedProgrammeIds: string[];
   topProgrammeNames?: string[];
   topMatchPercentages?: number[];
+  fitLevels?: FitLevel[];
+  oneLineReasons?: string[];
+  eligibilityStatuses?: string[];
+  feeDisplays?: string[];
+  durationSeconds?: number;
+  upgradedFromQuick?: boolean;
   aptitudeSummary?: Array<{ area: string; label: string; percent: number }>;
   workStyleSummary?: Array<{ style: string; label: string; level: string }>;
   interestSummary?: Array<{ dimension: string; percent: number }>;
@@ -137,6 +152,7 @@ export interface CareerAssessmentSavedDoc {
 
 export interface AssessmentDraftDoc {
   userId?: string;
+  assessmentType?: AssessmentType;
   stage: Exclude<AssessmentFlowStage, 'start' | 'report'>;
   firstName: string;
   ageGroup: AgeAttestation;
@@ -152,6 +168,10 @@ export interface AssessmentDraftDoc {
   interestAnswers: Record<string, string>;
   preferenceAnswers: Record<string, string>;
   futurePlan: AssessmentFuturePlan;
+  startedAtMs?: number;
+  upgradedFromAttemptId?: string | null;
+  carriedQuestionIds?: string[];
+  carriedAnsweredCount?: number;
   updatedAtIso: string;
   updatedAt?: unknown;
 }
@@ -163,7 +183,8 @@ export interface ParentShareProgrammeSummary {
   degreeLevel: string;
   duration: string;
   feePerYearDisplay: string;
-  matchPercentage: number;
+  fitLevel?: FitLevel;
+  matchPercentage?: number;
   eligibilityStatus: string;
   reasons: string[];
 }
@@ -173,6 +194,9 @@ export interface ParentShareRecord {
   ownerUserId: string | null;
   firstName: string;
   level: 'UG' | 'PG';
+  assessmentType?: AssessmentType;
+  statusLabel?: AssessmentStatusLabel;
+  indicativeNote?: string;
   aptitudeByArea: Array<{ area: string; label: string; percent: number }>;
   interestProfile: Array<{ dimension: string; percent: number }>;
   workStyleIndicators: Array<{ style: string; label: string; level: string }>;
@@ -241,6 +265,9 @@ export interface ClientPreferenceQuestion {
 
 export interface ClientAssessmentAttempt {
   attemptId: string;
+  assessmentType: AssessmentType;
+  upgradedFromAttemptId?: string | null;
+  carriedQuestionIds?: string[];
   createdAtIso: string;
   sections: {
     aptitude: ClientAptitudeQuestion[];
@@ -250,11 +277,30 @@ export interface ClientAssessmentAttempt {
   };
 }
 
+export interface StaffAssessmentTypeMetrics {
+  startedCount: number;
+  completedCount: number;
+  completionRatePercent: number | null;
+  avgDurationSeconds: number | null;
+  dropOffByStage: Array<{ stage: string; count: number }>;
+  mostRecommendedProgrammes: Array<{
+    programmeId: string;
+    programmeName: string;
+    count: number;
+  }>;
+}
+
 export interface StaffAssessmentInsights {
   consentedCount: number;
   startedCount: number;
   completedCount: number;
   completionRatePercent: number | null;
+  quickToDetailedUpgradeCount: number;
+  quickToDetailedSharePercent: number | null;
+  byType: {
+    quick: StaffAssessmentTypeMetrics;
+    detailed: StaffAssessmentTypeMetrics;
+  };
   mostRecommendedProgrammes: Array<{
     programmeId: string;
     programmeName: string;
@@ -264,13 +310,45 @@ export interface StaffAssessmentInsights {
     id: string;
     firstName: string;
     level: 'UG' | 'PG';
+    assessmentType: AssessmentType;
+    statusLabel: AssessmentStatusLabel;
     interestTrack: string;
     topProgrammeNames: string[];
     scholarshipNeed: boolean;
     hostelNeed: boolean;
     createdAtIso: string;
+    hasQuickAlso?: boolean;
   }>;
 }
+
+export interface AssessmentHistoryEntry {
+  id: string;
+  attemptId?: string;
+  savedDocId?: string | null;
+  assessmentType: AssessmentType;
+  statusLabel: AssessmentStatusLabel;
+  isIndicative: boolean;
+  firstName: string;
+  ageGroup: AgeAttestation;
+  shareConsent: boolean;
+  storageConsent: boolean;
+  level: 'UG' | 'PG';
+  createdAtIso: string;
+  topProgrammeIds: string[];
+  topProgrammeNames: string[];
+  topClusters: string[];
+  fitLevels: FitLevel[];
+  oneLineReasons?: string[];
+  eligibilityStatuses?: string[];
+  feeDisplays?: string[];
+  matchPercentages?: number[];
+  futurePlan: AssessmentFuturePlan;
+  aptitudeExplanations?: AptitudeReviewExplanation[];
+  /** Stored only for browser-session inspection; Quick never populates exact match percentages */
+  resultSnapshot?: unknown;
+}
+
+
 
 
 

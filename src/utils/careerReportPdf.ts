@@ -5,9 +5,18 @@ import {
   REPORT_RESULT_DISCLAIMER,
   type AssessmentNarrativePayload,
 } from '../assessment/narrativeValidation';
+import {
+  ASSESSMENT_GUIDANCE_DISCLAIMER,
+  QUICK_INDICATIVE_LABEL,
+  QUICK_UPGRADE_BANNER,
+} from '../assessment/questions';
 import type { CareerFitAssessmentResult } from '../assessment/scoring';
 import { HELPLINE_NUMBER } from '../config/helpdeskConfig';
-import type { AssessmentBudgetTier, AssessmentFuturePlan } from '../types/platform';
+import type {
+  AssessmentBudgetTier,
+  AssessmentFuturePlan,
+  AssessmentType,
+} from '../types/platform';
 
 export interface CareerReportExportInput {
   firstName: string;
@@ -69,11 +78,19 @@ export function sanitiseStudentFirstName(rawFirstName: string): string {
 
 export function buildCareerFitPdfFileName(
   firstName: string,
-  date = new Date(),
+  assessmentTypeOrDate: AssessmentType | Date = 'detailed',
+  maybeDate?: Date,
 ): string {
+  const assessmentType: AssessmentType =
+    typeof assessmentTypeOrDate === 'string' ? assessmentTypeOrDate : 'detailed';
+  const date =
+    assessmentTypeOrDate instanceof Date
+      ? assessmentTypeOrDate
+      : maybeDate ?? new Date();
   const safeName = sanitiseStudentFirstName(firstName);
   const yyyyMmDd = formatLocalIsoDate(date);
-  return `KRMU-Career-Fit-Report-${safeName}-${yyyyMmDd}.pdf`;
+  const typeSegment = assessmentType === 'quick' ? 'Quick' : 'Detailed';
+  return `KRMU-Career-Fit-${typeSegment}-${safeName}-${yyyyMmDd}.pdf`;
 }
 
 function getFallbackNextSteps(
@@ -145,8 +162,10 @@ export function buildCareerFitReportPdf(input: CareerReportExportInput): {
   fileName: string;
 } {
   const { firstName, futurePlan, result, narrative, generatedAt = new Date() } = input;
+  const isQuick = result.assessmentType === 'quick';
+  const typeHeaderLabel = isQuick ? 'Quick Assessment (Indicative)' : 'Detailed Assessment';
   const displayFirstName = toPdfAscii(firstName) || 'Student';
-  const fileName = buildCareerFitPdfFileName(firstName, generatedAt);
+  const fileName = buildCareerFitPdfFileName(firstName, result.assessmentType, generatedAt);
   const displayDate = formatEnglishDisplayDate(generatedAt);
 
   const doc = new jsPDF({
@@ -159,7 +178,7 @@ export function buildCareerFitReportPdf(input: CareerReportExportInput): {
   const pageHeight = 297;
   const marginX = 15;
   const contentWidth = pageWidth - marginX * 2; // 180mm
-  const topMargin = 16;
+  const topMargin = isQuick ? 12 : 16;
   const maxContentY = pageHeight - 20; // Reserve space for page footer
 
   const NAVY: [number, number, number] = [18, 43, 89];
@@ -173,7 +192,7 @@ export function buildCareerFitReportPdf(input: CareerReportExportInput): {
   let y = topMargin;
 
   const ensureSpace = (neededMm: number) => {
-    if (y + neededMm > maxContentY) {
+    if (!isQuick && y + neededMm > maxContentY) {
       doc.addPage();
       y = topMargin;
     }
@@ -192,43 +211,64 @@ export function buildCareerFitReportPdf(input: CareerReportExportInput): {
     y += 5;
   };
 
-  // 1. Header Banner (KRMU Name + Date)
+  // 1. Header Banner (KRMU Name + Assessment Type + Date)
   doc.setFillColor(...NAVY);
-  doc.rect(marginX, y, contentWidth, 22, 'F');
+  doc.rect(marginX, y, contentWidth, 23, 'F');
   doc.setFillColor(...GOLD);
-  doc.rect(marginX, y + 20.8, contentWidth, 1.2, 'F');
+  doc.rect(marginX, y + 21.8, contentWidth, 1.2, 'F');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.2);
   doc.setTextColor(246, 212, 122);
-  doc.text('K.R. MANGALAM UNIVERSITY (KRMU) | SOHNA ROAD, GURUGRAM', marginX + 4, y + 6.5);
+  doc.text('K.R. MANGALAM UNIVERSITY (KRMU) | SOHNA ROAD, GURUGRAM', marginX + 4, y + 6);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
+  doc.setFontSize(13.5);
   doc.setTextColor(255, 255, 255);
-  doc.text('Career-Fit Assessment Guidance Report', marginX + 4, y + 14.5);
+  doc.text(
+    isQuick
+      ? 'Career-Fit Quick Assessment Summary'
+      : 'Career-Fit Detailed Assessment Report',
+    marginX + 4,
+    y + 13.5,
+  );
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.2);
   doc.setTextColor(226, 232, 240);
-  doc.text(`Date: ${displayDate}`, marginX + contentWidth - 4, y + 6.5, { align: 'right' });
-  doc.text(`Track: ${result.level}`, marginX + contentWidth - 4, y + 14.5, { align: 'right' });
+  doc.text(`Date: ${displayDate}`, marginX + contentWidth - 4, y + 6, { align: 'right' });
+  doc.text(`Track: ${result.level} | ${typeHeaderLabel}`, marginX + contentWidth - 4, y + 13.5, {
+    align: 'right',
+  });
 
-  y += 26;
+  y += isQuick ? 26 : 27;
 
   // 2. Mandatory Guidance Disclaimer Box
-  const disclaimerText = toPdfAscii(REPORT_RESULT_DISCLAIMER);
+  const disclaimerText = toPdfAscii(ASSESSMENT_GUIDANCE_DISCLAIMER);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   const disclaimerLines = doc.splitTextToSize(disclaimerText, contentWidth - 8);
-  const disclaimerHeight = disclaimerLines.length * 4 + 5;
+  const disclaimerHeight = disclaimerLines.length * 4 + 4.5;
   doc.setFillColor(254, 243, 199);
   doc.setDrawColor(217, 119, 6);
   doc.setLineWidth(0.35);
   doc.rect(marginX, y, contentWidth, disclaimerHeight, 'FD');
   doc.setTextColor(146, 64, 14);
-  doc.text(disclaimerLines, marginX + 4, y + 4.8);
-  y += disclaimerHeight + 4;
+  doc.text(disclaimerLines, marginX + 4, y + 4.6);
+  y += disclaimerHeight + (isQuick ? 3 : 4);
+
+  if (isQuick) {
+    // Quick Indicative Status Strip
+    doc.setFillColor(224, 242, 254);
+    doc.setDrawColor(14, 116, 144);
+    doc.setLineWidth(0.3);
+    doc.rect(marginX, y, contentWidth, 8.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(12, 74, 110);
+    doc.text(toPdfAscii(`Indicative Summary: ${QUICK_INDICATIVE_LABEL}`), marginX + 4, y + 5.6);
+    y += 11.5;
+  }
 
   // 3. Student First Name & Profile Box
   const cityLabel = toPdfAscii(futurePlan.preferredCity || 'Any');
@@ -237,9 +277,9 @@ export function buildCareerFitReportPdf(input: CareerReportExportInput): {
     futurePlan.scholarshipNeed ? 'Yes' : 'No'
   }  |  Hostel: ${futurePlan.hostelNeed ? 'Yes' : 'No'}`;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.3);
   const metaLines = doc.splitTextToSize(metaLine, contentWidth - 8);
-  const profileBoxHeight = 10 + metaLines.length * 4;
+  const profileBoxHeight = 9.5 + metaLines.length * 3.8;
 
   doc.setFillColor(...SLATE_50);
   doc.setDrawColor(...SLATE_200);
@@ -247,16 +287,189 @@ export function buildCareerFitReportPdf(input: CareerReportExportInput): {
   doc.rect(marginX, y, contentWidth, profileBoxHeight, 'FD');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
+  doc.setFontSize(10);
   doc.setTextColor(...SLATE_900);
-  doc.text(`Student First Name: ${displayFirstName}`, marginX + 4, y + 6);
+  doc.text(`Student First Name: ${displayFirstName}  (${typeHeaderLabel})`, marginX + 4, y + 5.6);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.2);
   doc.setTextColor(...SLATE_700);
-  doc.text(metaLines, marginX + 4, y + 11.2);
+  doc.text(metaLines, marginX + 4, y + 10.6);
 
-  y += profileBoxHeight + 6;
+  y += profileBoxHeight + (isQuick ? 5 : 6);
+
+  if (isQuick) {
+    // STRICT ONE-PAGE QUICK SUMMARY LAYOUT (ZERO EXACT PERCENTAGES)
+    drawSectionHeading('Top 3 Recommended Programmes (Indicative)');
+    const top3 = result.topRecommendations.slice(0, 3);
+
+    top3.forEach((rec, idx) => {
+      const titleText = `#${idx + 1} ${toPdfAscii(rec.programmeName)}`;
+      const metaText = toPdfAscii(
+        `School of ${rec.school} | ${rec.degreeLevel} | Duration: ${rec.duration}`,
+      );
+      const feeText = toPdfAscii(
+        `2026-27 Fee: ${rec.feePerYearDisplay} (confirm with admissions)`,
+      );
+      const eligBadgeText = `Eligibility: ${toPdfAscii(rec.eligibilityStatus)}`;
+      const eligReasonText = rec.eligibilityReasons.length
+        ? toPdfAscii(rec.eligibilityReasons[0])
+        : '';
+      const reasonText = toPdfAscii(`Why it fits: ${rec.oneLineReason}`);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      const titleLines = doc.splitTextToSize(titleText, contentWidth - 38).slice(0, 2);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      const metaLinesRec = doc.splitTextToSize(metaText, contentWidth - 38).slice(0, 1);
+      const feeLinesRec = doc.splitTextToSize(feeText, contentWidth - 10).slice(0, 1);
+      const eligLinesRec = doc.splitTextToSize(eligBadgeText, contentWidth - 12).slice(0, 1);
+      const eligReasonLinesRec = eligReasonText
+        ? doc.splitTextToSize(eligReasonText, contentWidth - 10).slice(0, 2)
+        : [];
+      const reasonLinesRec = doc.splitTextToSize(reasonText, contentWidth - 10).slice(0, 2);
+
+      const cardHeight =
+        5.5 +
+        titleLines.length * 4.4 +
+        metaLinesRec.length * 3.8 +
+        feeLinesRec.length * 3.8 +
+        1.5 +
+        6.5 +
+        (eligReasonLinesRec.length ? eligReasonLinesRec.length * 3.6 + 1 : 0) +
+        reasonLinesRec.length * 3.8 +
+        4.5;
+
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(...SLATE_200);
+      doc.setLineWidth(0.35);
+      doc.rect(marginX, y, contentWidth, cardHeight, 'FD');
+
+      doc.setFillColor(...NAVY);
+      doc.rect(marginX, y, 2, cardHeight, 'F');
+
+      // Fit level pill box (NO %)
+      const fitBoxFill: [number, number, number] =
+        rec.fitLevel === 'Strong fit'
+          ? [209, 250, 229]
+          : rec.fitLevel === 'Good fit'
+            ? [224, 242, 254]
+            : [241, 245, 249];
+      const fitBoxText: [number, number, number] =
+        rec.fitLevel === 'Strong fit'
+          ? [6, 95, 70]
+          : rec.fitLevel === 'Good fit'
+            ? [7, 89, 133]
+            : [51, 65, 85];
+      doc.setFillColor(...fitBoxFill);
+      doc.setDrawColor(...GOLD);
+      doc.rect(marginX + contentWidth - 31, y + 3, 27, 9.5, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(...fitBoxText);
+      doc.text(toPdfAscii(rec.fitLevel), marginX + contentWidth - 17.5, y + 8.8, {
+        align: 'center',
+      });
+
+      let cy = y + 5.5;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(...SLATE_900);
+      doc.text(titleLines, marginX + 5, cy);
+      cy += titleLines.length * 4.4;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...SLATE_700);
+      doc.text(metaLinesRec, marginX + 5, cy);
+      cy += metaLinesRec.length * 3.8;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(...SLATE_900);
+      doc.text(feeLinesRec, marginX + 5, cy);
+      cy += feeLinesRec.length * 3.8 + 1.5;
+
+      const eligColors = getEligibilityColors(rec.eligibilityStatus);
+      doc.setFillColor(...eligColors.fill);
+      doc.rect(marginX + 5, cy - 2.8, contentWidth - 10, 6, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(...eligColors.text);
+      doc.text(eligLinesRec, marginX + 7, cy + 1);
+      cy += 6.5;
+
+      if (eligReasonLinesRec.length > 0) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.7);
+        doc.setTextColor(...SLATE_500);
+        doc.text(eligReasonLinesRec, marginX + 5, cy);
+        cy += eligReasonLinesRec.length * 3.6 + 1;
+      }
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(...SLATE_900);
+      doc.text(reasonLinesRec, marginX + 5, cy);
+
+      y += cardHeight + 3;
+    });
+
+    if (result.flaggedIneligibleProgrammes.length > 0) {
+      const excludedNames = result.flaggedIneligibleProgrammes
+        .slice(0, 4)
+        .map((p) => p.programmeName)
+        .join(', ');
+      const excludedNote = toPdfAscii(
+        `Excluded by eligibility criteria (${result.flaggedIneligibleProgrammes.length}): ${excludedNames}${
+          result.flaggedIneligibleProgrammes.length > 4 ? '...' : ''
+        }`,
+      );
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.8);
+      const exLines = doc.splitTextToSize(excludedNote, contentWidth - 8).slice(0, 2);
+      const exH = 4 + exLines.length * 3.6;
+      if (y + exH + 22 < pageHeight - 16) {
+        doc.setFillColor(255, 241, 242);
+        doc.setDrawColor(244, 63, 94);
+        doc.rect(marginX, y, contentWidth, exH, 'FD');
+        doc.setTextColor(159, 18, 57);
+        doc.text(exLines, marginX + 4, y + 4.4);
+        y += exH + 3;
+      }
+    }
+
+    // Upgrade Recommendation Banner
+    const upgradeBannerLines = doc.splitTextToSize(
+      toPdfAscii(`${QUICK_UPGRADE_BANNER}. Confirm all fees & eligibility with KRMU Admissions (${HELPLINE_NUMBER}).`),
+      contentWidth - 8,
+    );
+    const upH = 5 + upgradeBannerLines.length * 4;
+    doc.setFillColor(239, 246, 255);
+    doc.setDrawColor(...NAVY);
+    doc.setLineWidth(0.35);
+    doc.rect(marginX, y, contentWidth, upH, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.4);
+    doc.setTextColor(...NAVY);
+    doc.text(upgradeBannerLines, marginX + 4, y + 5);
+
+    // Single-page Footer
+    doc.setDrawColor(...SLATE_200);
+    doc.setLineWidth(0.25);
+    doc.line(marginX, pageHeight - 14, marginX + contentWidth, pageHeight - 14);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...SLATE_500);
+    doc.text('Guidance tool, not a clinical or official test.', marginX, pageHeight - 9.5);
+    doc.text('K.R. Mangalam University | Page 1 of 1', marginX + contentWidth, pageHeight - 9.5, {
+      align: 'right',
+    });
+
+    const blob = doc.output('blob');
+    return { blob, fileName };
+  }
 
   // 4. Key Strengths
   const strengths = (narrative?.strengths?.length ? narrative.strengths : getRuleBasedStrengths(result)).map(
@@ -463,7 +676,7 @@ export function buildCareerFitReportPdf(input: CareerReportExportInput): {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.setTextColor(...NAVY);
-    doc.text(`${rec.matchPercentage}%`, marginX + contentWidth - 16, y + 9.5, { align: 'center' });
+    doc.text(`${rec.matchPercentage ?? 0}%`, marginX + contentWidth - 16, y + 9.5, { align: 'center' });
     doc.setFontSize(7);
     doc.setTextColor(...SLATE_500);
     doc.text('MATCH', marginX + contentWidth - 16, y + 13.5, { align: 'center' });
@@ -668,6 +881,7 @@ export function triggerPdfBlobDownload(blob: Blob, fileName: string): void {
 
 export function buildPlainTextReportSummary(input: CareerReportExportInput): string {
   const { firstName, futurePlan, result, narrative, generatedAt = new Date() } = input;
+  const isQuick = result.assessmentType === 'quick';
   const displayFirstName = (firstName || '').trim() || 'Student';
   const displayDate = formatEnglishDisplayDate(generatedAt);
   const top3 = result.topRecommendations.slice(0, 3);
@@ -678,10 +892,31 @@ export function buildPlainTextReportSummary(input: CareerReportExportInput): str
     ? narrative.nextSteps
     : getFallbackNextSteps(result, futurePlan);
 
+  if (isQuick) {
+    return [
+      'K.R. MANGALAM UNIVERSITY (KRMU) - QUICK ASSESSMENT SUMMARY (INDICATIVE)',
+      `Date: ${displayDate} | Student: ${displayFirstName} | Track: ${result.level} | Type: Quick Assessment (Indicative)`,
+      `Notice: ${QUICK_INDICATIVE_LABEL}`,
+      `Disclaimer: ${ASSESSMENT_GUIDANCE_DISCLAIMER}`,
+      '',
+      'TOP 3 PROGRAMME RECOMMENDATIONS:',
+      ...top3.flatMap((rec, idx) => [
+        `${idx + 1}. ${rec.programmeName} (${rec.fitLevel})`,
+        `   School of ${rec.school} | Duration: ${rec.duration}`,
+        `   2026-27 Fee: ${rec.feePerYearDisplay} (confirm with admissions)`,
+        `   Eligibility: ${rec.eligibilityStatus}`,
+        `   Reason: ${rec.oneLineReason}`,
+      ]),
+      '',
+      `Recommendation: ${QUICK_UPGRADE_BANNER}.`,
+      `Admissions Helpline: ${HELPLINE_NUMBER}`,
+    ].join('\n');
+  }
+
   const lines: string[] = [
-    'K.R. MANGALAM UNIVERSITY (KRMU) - CAREER-FIT ASSESSMENT REPORT',
-    `Date: ${displayDate} | Student: ${displayFirstName} | Track: ${result.level}`,
-    `Disclaimer: ${REPORT_RESULT_DISCLAIMER}`,
+    'K.R. MANGALAM UNIVERSITY (KRMU) - DETAILED CAREER-FIT ASSESSMENT REPORT',
+    `Date: ${displayDate} | Student: ${displayFirstName} | Track: ${result.level} | Type: Detailed Assessment`,
+    `Disclaimer: ${ASSESSMENT_GUIDANCE_DISCLAIMER}`,
     '',
     'APTITUDE BY AREA:',
     ...result.aptitudeByArea.map(
@@ -705,7 +940,7 @@ export function buildPlainTextReportSummary(input: CareerReportExportInput): str
         ? [`Why it fits: ${progNar.whyItFits}`, `What to work on: ${progNar.whatToWorkOn}`]
         : rec.breakdown.contributingFactors;
       return [
-        `${idx + 1}. ${rec.programmeName} (${rec.matchPercentage}% Match)`,
+        `${idx + 1}. ${rec.programmeName} (${rec.matchPercentage ?? 0}% Match)`,
         `   School of ${rec.school} | Duration: ${rec.duration}`,
         `   2026-27 Fee: ${rec.feePerYearDisplay} (Confirm with admissions; fees subject to revision)`,
         `   Eligibility: ${rec.eligibilityStatus}`,
@@ -735,6 +970,7 @@ function escapeHtml(text: string): string {
 
 export function buildPrintableReportHtml(input: CareerReportExportInput): string {
   const { firstName, futurePlan, result, narrative, generatedAt = new Date() } = input;
+  const isQuick = result.assessmentType === 'quick';
   const displayFirstName = escapeHtml((firstName || '').trim() || 'Student');
   const displayDate = escapeHtml(formatEnglishDisplayDate(generatedAt));
   const top3 = result.topRecommendations.slice(0, 3);
@@ -777,6 +1013,23 @@ export function buildPrintableReportHtml(input: CareerReportExportInput): string
 
   const top3Html = top3
     .map((rec, idx) => {
+      if (isQuick) {
+        return `
+        <div class="prog-card">
+          <div class="prog-head">
+            <div>
+              <h3>#${idx + 1} ${escapeHtml(rec.programmeName)}</h3>
+              <p class="muted">School of ${escapeHtml(rec.school)} · ${escapeHtml(rec.degreeLevel)} · Duration: ${escapeHtml(rec.duration)}</p>
+              <p><strong>2026-27 Fee:</strong> ${escapeHtml(rec.feePerYearDisplay)} <span class="muted">(confirm with admissions)</span></p>
+            </div>
+            <div class="match-box"><strong>${escapeHtml(rec.fitLevel)}</strong><span>Fit Level</span></div>
+          </div>
+          <p class="elig"><strong>Eligibility:</strong> ${escapeHtml(rec.eligibilityStatus)}</p>
+          ${rec.eligibilityReasons.length ? `<p class="muted">${escapeHtml(rec.eligibilityReasons[0])}</p>` : ''}
+          <div class="reasons"><p><strong>Reason:</strong> ${escapeHtml(rec.oneLineReason)}</p></div>
+        </div>`;
+      }
+
       const progNar = narrativeMap.get(rec.programmeId);
       const reasonsHtml = progNar
         ? `<p><strong>Why it fits:</strong> ${escapeHtml(progNar.whyItFits)}</p><p><strong>What to work on:</strong> ${escapeHtml(progNar.whatToWorkOn)}</p>`
@@ -789,7 +1042,7 @@ export function buildPrintableReportHtml(input: CareerReportExportInput): string
               <p class="muted">School of ${escapeHtml(rec.school)} · ${escapeHtml(rec.degreeLevel)} · Duration: ${escapeHtml(rec.duration)}</p>
               <p><strong>2026-27 Fee:</strong> ${escapeHtml(rec.feePerYearDisplay)} <span class="muted">(Confirm with admissions; fees subject to revision)</span></p>
             </div>
-            <div class="match-box"><strong>${rec.matchPercentage}%</strong><span>Match</span></div>
+            <div class="match-box"><strong>${rec.matchPercentage ?? 0}%</strong><span>Match</span></div>
           </div>
           <p class="elig"><strong>Eligibility:</strong> ${escapeHtml(rec.eligibilityStatus)}</p>
           ${rec.eligibilityReasons.length ? `<p class="muted">${escapeHtml(rec.eligibilityReasons.join(' '))}</p>` : ''}
@@ -803,7 +1056,7 @@ export function buildPrintableReportHtml(input: CareerReportExportInput): string
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KRMU Career-Fit Assessment Report — ${displayFirstName}</title>
+  <title>KRMU Career-Fit ${isQuick ? 'Quick' : 'Detailed'} Report — ${displayFirstName}</title>
   <style>
     body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 0; padding: 24px; background: #f8fafc; line-height: 1.5; }
     .container { max-width: 820px; margin: 0 auto; background: #fff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 24px; }
@@ -813,6 +1066,7 @@ export function buildPrintableReportHtml(input: CareerReportExportInput): string
     .header small { color: #f6d47a; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
     .header h1 { margin: 4px 0 0; font-size: 20px; }
     .disclaimer { background: #fef3c7; border: 1px solid #d97706; color: #92400e; padding: 10px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; margin-bottom: 14px; }
+    .indicative { background: #e0f2fe; border: 1px solid #0284c7; color: #075985; padding: 10px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; margin-bottom: 14px; }
     .meta-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; font-size: 13px; margin-bottom: 18px; }
     h2 { color: #122b59; font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 2px solid #c9972c; padding-bottom: 4px; margin: 20px 0 10px; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -831,8 +1085,8 @@ export function buildPrintableReportHtml(input: CareerReportExportInput): string
     .prog-card { border: 1px solid #cbd5e1; border-left: 4px solid #122b59; border-radius: 8px; padding: 14px; margin-bottom: 12px; break-inside: avoid; font-size: 13px; }
     .prog-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
     .prog-head h3 { margin: 0 0 4px; font-size: 15px; }
-    .match-box { text-align: center; border: 1px solid #c9972c; background: #fdf7e8; padding: 6px 10px; border-radius: 6px; min-width: 58px; }
-    .match-box strong { display: block; font-size: 16px; color: #122b59; }
+    .match-box { text-align: center; border: 1px solid #c9972c; background: #fdf7e8; padding: 6px 10px; border-radius: 6px; min-width: 72px; }
+    .match-box strong { display: block; font-size: 14px; color: #122b59; }
     .match-box span { font-size: 10px; text-transform: uppercase; color: #64748b; }
     .muted { color: #475569; font-size: 12px; }
     .elig { margin: 6px 0; font-size: 12px; }
@@ -848,17 +1102,18 @@ export function buildPrintableReportHtml(input: CareerReportExportInput): string
 <body>
   <div class="container">
     <div class="print-bar">
-      <span>Printable Career-Fit Assessment Report</span>
+      <span>Printable Career-Fit ${isQuick ? 'Quick Summary' : 'Detailed Report'}</span>
       <button type="button" class="print-btn" onclick="window.print()">Print / Save as PDF</button>
     </div>
 
     <div class="header">
       <small>K.R. Mangalam University (KRMU) · Sohna Road, Gurugram</small>
-      <h1>Career-Fit Assessment Guidance Report</h1>
-      <div style="font-size:12px;margin-top:4px;color:#e2e8f0;">Date: ${displayDate} · Track: ${escapeHtml(result.level)}</div>
+      <h1>${isQuick ? 'Quick Assessment Summary (Indicative)' : 'Detailed Career-Fit Guidance Report'}</h1>
+      <div style="font-size:12px;margin-top:4px;color:#e2e8f0;">Date: ${displayDate} · Track: ${escapeHtml(result.level)} · Type: ${isQuick ? 'Quick Assessment (Indicative)' : 'Detailed Assessment'}</div>
     </div>
 
-    <div class="disclaimer">${escapeHtml(REPORT_RESULT_DISCLAIMER)}</div>
+    <div class="disclaimer">${escapeHtml(ASSESSMENT_GUIDANCE_DISCLAIMER)}</div>
+    ${isQuick ? `<div class="indicative">${escapeHtml(QUICK_INDICATIVE_LABEL)}</div>` : ''}
 
     <div class="meta-box">
       <strong>Student First Name:</strong> ${displayFirstName} &nbsp;|&nbsp;
@@ -866,32 +1121,38 @@ export function buildPrintableReportHtml(input: CareerReportExportInput): string
       <strong>Budget:</strong> ${escapeHtml(BUDGET_LABELS_PDF[futurePlan.budget] || 'Flexible')}
     </div>
 
-    <div class="grid">
-      <div>
-        <h2>Aptitude by Area</h2>
-        ${aptitudeHtml}
-      </div>
-      <div>
-        <h2>Interest Profile</h2>
-        ${interestHtml}
-      </div>
-    </div>
+    ${
+      isQuick
+        ? `<h2>Top 3 Programme Recommendations (Indicative)</h2>
+           ${top3Html}
+           <div class="indicative">${escapeHtml(QUICK_UPGRADE_BANNER)}. Admissions Helpline: ${escapeHtml(HELPLINE_NUMBER)}</div>`
+        : `<div class="grid">
+            <div>
+              <h2>Aptitude by Area</h2>
+              ${aptitudeHtml}
+            </div>
+            <div>
+              <h2>Interest Profile</h2>
+              ${interestHtml}
+            </div>
+          </div>
 
-    <h2>Work-Style Indicators (Qualitative — No Total Score)</h2>
-    <div class="grid">${workStyleHtml}</div>
+          <h2>Work-Style Indicators (Qualitative — No Total Score)</h2>
+          <div class="grid">${workStyleHtml}</div>
 
-    <h2>Top 3 Programme Recommendations</h2>
-    ${top3Html}
+          <h2>Top 3 Programme Recommendations</h2>
+          ${top3Html}
 
-    <h2>Next Steps &amp; Sources</h2>
-    <ol>${nextSteps.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ol>
-    <p class="muted"><strong>${escapeHtml(GROUNDED_SCHOLARSHIP_NOTE.title)}:</strong> ${escapeHtml(GROUNDED_SCHOLARSHIP_NOTE.summary)} ${escapeHtml(GROUNDED_SCHOLARSHIP_NOTE.disclaimer)}</p>
-    <ul>
-      ${ASSESSMENT_REPORT_SOURCES.map((s) => `<li>${escapeHtml(s.label)}: ${escapeHtml(s.url)}</li>`).join('')}
-      <li>Admissions Helpline: ${escapeHtml(HELPLINE_NUMBER)}</li>
-    </ul>
+          <h2>Next Steps &amp; Sources</h2>
+          <ol>${nextSteps.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ol>
+          <p class="muted"><strong>${escapeHtml(GROUNDED_SCHOLARSHIP_NOTE.title)}:</strong> ${escapeHtml(GROUNDED_SCHOLARSHIP_NOTE.summary)} ${escapeHtml(GROUNDED_SCHOLARSHIP_NOTE.disclaimer)}</p>
+          <ul>
+            ${ASSESSMENT_REPORT_SOURCES.map((s) => `<li>${escapeHtml(s.label)}: ${escapeHtml(s.url)}</li>`).join('')}
+            <li>Admissions Helpline: ${escapeHtml(HELPLINE_NUMBER)}</li>
+          </ul>`
+    }
 
-    <div class="disclaimer" style="margin-top:16px;">${escapeHtml(REPORT_RESULT_DISCLAIMER)}</div>
+    <div class="disclaimer" style="margin-top:16px;">${escapeHtml(ASSESSMENT_GUIDANCE_DISCLAIMER)}</div>
   </div>
 </body>
 </html>`;

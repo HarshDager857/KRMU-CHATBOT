@@ -80,7 +80,7 @@ const DEMO_SCRIPT_STEPS: DemoScriptStep[] = [
     duration: '1.5 min',
     title: 'Career-Fit Assessment (Beta)',
     talkingPoints:
-      'Walk through the age gate + consent, timed aptitude reasoning, work-style SJT, interests, and verified programme scoring — noting "guidance only" disclaimers and revocable parent share report.',
+      'Show the two assessment cards: Quick Assessment (~5 min, 15 questions, indicative fit levels without exact percentages) and Detailed Assessment (~20–25 min, 51 shuffled questions, full report & charts). Walk through consent, Quick-to-Detailed continuation reusing prior answers, "Guidance tool, not a clinical or official test." disclaimers, and revocable parent share report.',
     target: {
       type: 'module',
       module: 'assessment',

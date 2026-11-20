@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeftRight,
   Bell,
@@ -87,6 +88,12 @@ export function Header({
   const [shareCopied, setShareCopied] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const accountContainerRef = useRef<HTMLDivElement | null>(null);
+  const accountSheetRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setOverflowOpen(false);
+    setAccountOpen(false);
+  }, [platformView]);
 
   useEffect(() => {
     if (!overflowOpen && !accountOpen) return;
@@ -96,7 +103,11 @@ export function Header({
       if (menuContainerRef.current && !menuContainerRef.current.contains(target)) {
         setOverflowOpen(false);
       }
-      if (accountContainerRef.current && !accountContainerRef.current.contains(target)) {
+      if (
+        accountContainerRef.current &&
+        !accountContainerRef.current.contains(target) &&
+        (!accountSheetRef.current || !accountSheetRef.current.contains(target))
+      ) {
         setAccountOpen(false);
       }
     };
@@ -142,7 +153,10 @@ export function Header({
 
   const inHelpdesk = platformView === 'helpdesk';
   const isStaffOrAdmin =
-    isAdmin || userAccount?.role === 'staff' || userAccount?.role === 'admin';
+    isAdmin ||
+    userAccount?.role === 'staff' ||
+    userAccount?.role === 'moderator' ||
+    userAccount?.role === 'admin';
   const hCopy = uiCopy.platform.header;
 
   const isNewStudent = journeyMode === 'new_student';
@@ -289,128 +303,142 @@ export function Header({
               </button>
             )}
 
-            {accountOpen && signedInUser && (
-              <div
-                role="menu"
-                className="absolute right-0 mt-2 w-60 origin-top-right rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-slate-900"
-              >
-                <div className="border-b border-slate-100 px-3 py-2 text-xs dark:border-slate-800">
-                  <p className="font-semibold text-slate-900 truncate dark:text-white">
-                    {signedInUser.email}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    {hCopy.roleLabel}:{' '}
-                    <span className="font-mono font-semibold uppercase text-krmu-navy dark:text-krmu-gold">
-                      {userAccount?.role || 'applicant'}
-                    </span>
-                  </p>
-                </div>
-
-                {platformView === 'campus_community' && onOpenCommunitySubView && (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setAccountOpen(false);
-                        onOpenCommunitySubView('profile');
-                      }}
-                      className="mt-1 flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                    >
-                      <UserCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{uiCopy.platform.campusCommunity.tabs.profile}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setAccountOpen(false);
-                        onOpenCommunitySubView('notifications');
-                      }}
-                      className={`mt-0.5 flex w-full min-h-[44px] sm:min-h-[40px] items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
-                        unreadNotifCount > 0
-                          ? 'bg-amber-50 font-bold text-krmu-navy hover:bg-amber-100/80 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25'
-                          : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Bell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>{uiCopy.platform.campusCommunity.tabs.notifications}</span>
+            {accountOpen && signedInUser && (() => {
+              const accountMenuContent = (
+                <>
+                  <div className="border-b border-slate-100 px-3 py-2 text-xs dark:border-slate-800">
+                    <p className="font-semibold text-slate-900 truncate dark:text-white">
+                      {signedInUser.email}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {hCopy.roleLabel}:{' '}
+                      <span className="font-mono font-semibold uppercase text-krmu-navy dark:text-krmu-gold">
+                        {userAccount?.role || 'applicant'}
                       </span>
-                      {unreadNotifCount > 0 && unreadNotifBadge && (
-                        <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
-                          {unreadNotifBadge}
-                        </span>
-                      )}
-                    </button>
-                  </>
-                )}
+                    </p>
+                  </div>
 
-                {isStaffOrAdmin && (
+                  {platformView === 'campus_community' && onOpenCommunitySubView && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          onOpenCommunitySubView('profile');
+                        }}
+                        className="mt-1 flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <UserCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{uiCopy.platform.campusCommunity.tabs.profile}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          onOpenCommunitySubView('notifications');
+                        }}
+                        className={`mt-0.5 flex w-full min-h-[44px] sm:min-h-[40px] items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                          unreadNotifCount > 0
+                            ? 'bg-amber-50 font-bold text-krmu-navy hover:bg-amber-100/80 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25'
+                            : 'font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Bell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{uiCopy.platform.campusCommunity.tabs.notifications}</span>
+                        </span>
+                        {unreadNotifCount > 0 && unreadNotifBadge && (
+                          <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
+                            {unreadNotifBadge}
+                          </span>
+                        )}
+                      </button>
+                    </>
+                  )}
+
+                  {isStaffOrAdmin && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        onOpenStaffDashboard();
+                      }}
+                      className="mt-1 flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-krmu-navy hover:bg-slate-100 dark:text-krmu-gold dark:hover:bg-slate-800"
+                    >
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{hCopy.openStaffDashboard}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => {
                       setAccountOpen(false);
-                      onOpenStaffDashboard();
+                      onOpenTrustPage('privacy');
                     }}
-                    className="mt-1 flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-krmu-navy hover:bg-slate-100 dark:text-krmu-gold dark:hover:bg-slate-800"
+                    className="mt-0.5 flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
                   >
-                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>{hCopy.openStaffDashboard}</span>
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{hCopy.privacyAndDelete}</span>
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountOpen(false);
-                    onSwitchJourneyMode(isNewStudent ? 'admission' : 'new_student');
-                  }}
-                  className={`mt-0.5 flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors ${
-                    isNewStudent
-                      ? 'text-krmu-navy hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-slate-800'
-                      : 'text-teal-800 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    {uiCopy.journey.switchLabel}:{' '}
-                    {isNewStudent
-                      ? uiCopy.journey.admissionModeLabel
-                      : uiCopy.journey.newStudentModeLabel}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountOpen(false);
+                      onSignOut();
+                    }}
+                    className="flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{hCopy.signOut}</span>
+                  </button>
+                </>
+              );
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountOpen(false);
-                    onOpenTrustPage('privacy');
-                  }}
-                  className="flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
-                >
-                  <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{hCopy.privacyAndDelete}</span>
-                </button>
+              return (
+                <>
+                  {/* Desktop dropdown */}
+                  <div
+                    role="menu"
+                    className="hidden sm:block absolute right-0 mt-2 w-60 origin-top-right rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    {accountMenuContent}
+                  </div>
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountOpen(false);
-                    onSignOut();
-                  }}
-                  className="flex w-full min-h-[44px] sm:min-h-[40px] items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{hCopy.signOut}</span>
-                </button>
-              </div>
-            )}
+                  {/* Mobile bottom sheet (portaled to body so header backdrop-blur never traps fixed positioning) */}
+                  {typeof document !== 'undefined' &&
+                    createPortal(
+                      <div className="sm:hidden">
+                        <div
+                          className="fixed inset-0 z-40 bg-slate-950/45"
+                          aria-hidden="true"
+                          onClick={() => setAccountOpen(false)}
+                        />
+                        <div
+                          ref={accountSheetRef}
+                          role="menu"
+                          aria-label={signedInUser.displayName}
+                          className="fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-slate-200 bg-white p-2 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <div
+                            className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700"
+                            aria-hidden="true"
+                          />
+                          {accountMenuContent}
+                        </div>
+                      </div>,
+                      document.body,
+                    )}
+                </>
+              );
+            })()}
           </div>
 
           {/* Theme Toggle */}

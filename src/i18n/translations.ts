@@ -774,8 +774,8 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
             name: 'Career-Fit Assessment',
             badge: 'Always Open',
             description:
-              'Always open guided assessment across aptitude, work-style, interests, and future plans to discover matching KRMU schools and verified degree programmes.',
-            footer: 'Always open · Start assessment anytime',
+              'Choose Quick Assessment (~5 min, indicative top-3 results) or Detailed Assessment (~20–25 min, full 2–3 page report & charts) to discover matching KRMU degree programmes.',
+            footer: 'Quick (~5 min) & Detailed (~20–25 min) · Guidance only',
           },
           student_dashboard: {
             name: 'Student Dashboard',
@@ -836,7 +836,7 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
             tag: 'Module 2 · Beta',
             title: 'Career-Fit Assessment',
             description:
-              'A structured guidance tool combining academic background, timed aptitude reasoning, work-style scenarios, interests, and future preferences to match verified KRMU degree programmes. Protected by an age gate and explicit consent.',
+              'Choose between Quick (~5 min, 15 questions, indicative fit levels with seamless upgrade) and Detailed (~20–25 min, 51 questions, full report & charts). Protected by consent and guidance-only disclaimers.',
           },
           {
             moduleKey: 'student_dashboard',
@@ -918,10 +918,10 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
       assessment: {
         backToHub: 'Back to Platform Hub',
         betaBadge: 'Beta Module',
-        disclaimer: 'This is a guidance tool, not a clinical or official test.',
+        disclaimer: 'Guidance tool, not a clinical or official test.',
         title: 'Career-Fit Assessment',
-        partsPrefix: 'Parts:',
-        partsList: 'Aptitude · Work-style (situational judgement) · Interests',
+        partsPrefix: 'Formats:',
+        partsList: 'Quick (~5 min · Indicative) or Detailed (~20–25 min · Full Report)',
         restart: 'Restart',
         pauseAndSave: 'Pause & save',
         startHeadline: 'Explore which KRMU programmes fit your strengths and goals',
@@ -1383,8 +1383,8 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
             name: 'करियर-फ़िट मूल्यांकन',
             badge: 'हमेशा खुला',
             description:
-              'अभिरुचि, कार्य-शैली, रुचियों और भविष्य की योजनाओं के आधार पर उपयुक्त KRMU स्कूल और सत्यापित डिग्री कोर्स खोजें। बिना किसी लॉगिन रुकावट के हमेशा खुला।',
-            footer: 'हमेशा खुला · कभी भी मूल्यांकन शुरू करें',
+              'क्विक मूल्यांकन (~5 मिनट, संकेतात्मक शीर्ष-3 परिणाम) या विस्तृत मूल्यांकन (~20–25 मिनट, पूर्ण 2–3 पेज रिपोर्ट और चार्ट) चुनें और उपयुक्त KRMU कोर्स खोजें।',
+            footer: 'क्विक (~5 मिनट) व विस्तृत (~20–25 मिनट) · केवल मार्गदर्शन',
           },
           student_dashboard: {
             name: 'छात्र डैशबोर्ड',
@@ -1445,7 +1445,7 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
             tag: 'मॉड्यूल 2 · बीटा',
             title: 'करियर-फ़िट मूल्यांकन',
             description:
-              'शैक्षणिक पृष्ठभूमि, समयबद्ध अभिरुचि प्रश्न, कार्य-शैली परिदृश्य, रुचियों और भविष्य की योजनाओं के माध्यम से KRMU कोर्स सुझाव पाने का एक मार्गदर्शक टूल। यह आयु सत्यापन और स्पष्ट सहमति से सुरक्षित है।',
+              'क्विक (~5 मिनट, 15 प्रश्न, संकेतात्मक परिणाम और अपग्रेड विकल्प) या विस्तृत (~20–25 मिनट, 51 प्रश्न, पूर्ण रिपोर्ट व चार्ट) में से चुनें। सहमति और केवल-मार्गदर्शन अस्वीकरण के साथ सुरक्षित।',
           },
           {
             moduleKey: 'student_dashboard',
@@ -1529,8 +1529,8 @@ export const UI_TRANSLATIONS: Record<VoiceLang, UiCopy> = {
         betaBadge: 'बीटा मॉड्यूल',
         disclaimer: 'यह केवल एक मार्गदर्शन उपकरण है, कोई नैदानिक (क्लीनिकल) या आधिकारिक परीक्षा नहीं।',
         title: 'करियर-फ़िट मूल्यांकन',
-        partsPrefix: 'भाग:',
-        partsList: 'अभिरुचि (Aptitude) · कार्य-शैली · रुचियाँ',
+        partsPrefix: 'विकल्प:',
+        partsList: 'क्विक (~5 मिनट · संकेतात्मक) या विस्तृत (~20–25 मिनट · पूर्ण रिपोर्ट)',
         restart: 'फिर से शुरू करें',
         pauseAndSave: 'रोकें और सहेजें',
         startHeadline: 'जानें कि कौन से KRMU कोर्स आपकी क्षमताओं और लक्ष्यों के अनुकूल हैं',

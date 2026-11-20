@@ -262,7 +262,17 @@ class KnowledgeRetriever {
   }
 }
 
+const GATED_STUDENT_MODULE_PATTERN = /\b(student\s+dashboard|campus\s+community|community\s+feed|campus\s+groups?)\b/i;
+
+export function isGatedStudentModuleEntry(entry: KnowledgeEntry): boolean {
+  const combined = `${entry.section} ${entry.topic} ${entry.question} ${entry.answer}`;
+  return GATED_STUDENT_MODULE_PATTERN.test(combined);
+}
+
 const retriever = new KnowledgeRetriever(KNOWLEDGE_ENTRIES);
+const unverifiedRetriever = new KnowledgeRetriever(
+  KNOWLEDGE_ENTRIES.filter((entry) => !isGatedStudentModuleEntry(entry)),
+);
 
 /**
  * Minimum normalized BM25 score required before calling Gemini.
@@ -304,7 +314,9 @@ export function retrieveKnowledgeForQuery(
   recentUserMessages: string[] = [],
   topK = 8,
   todayIso: string = new Date().toISOString().slice(0, 10),
+  options: { unlocked?: boolean } = {},
 ): RetrievalOutcome {
+  const unlocked = Boolean(options?.unlocked);
   const baseTokens = tokenize(userMessage);
   const isClarifyingReply =
     /^(undergraduate|postgraduate|not\s+sure|ug|pg|both|integrated|phd|diploma)$/i.test(
@@ -321,7 +333,8 @@ export function retrieveKnowledgeForQuery(
     : userMessage;
 
   const detectedLevel = detectQueryLevel(effectiveQuery);
-  const { results, bestScore } = retriever.search(effectiveQuery, topK, detectedLevel);
+  const activeRetriever = unlocked ? retriever : unverifiedRetriever;
+  const { results, bestScore } = activeRetriever.search(effectiveQuery, topK, detectedLevel);
   const belowThreshold = results.length === 0 || bestScore < RETRIEVAL_SCORE_THRESHOLD;
 
   const entries = results.map((r) => r.entry);

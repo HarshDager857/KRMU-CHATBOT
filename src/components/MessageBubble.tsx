@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeftRight,
   BookOpen,
   Calculator,
   CalendarClock,
@@ -72,7 +71,6 @@ interface MessageBubbleProps {
   onQuickReply: (text: string) => void;
   onToggleSpeak: (messageId: string, text: string) => void;
   onEscalationSuccess: (messageId: string, record: EscalationRecord) => void;
-  onSwitchJourneyMode: (targetMode: JourneyMode) => void;
   onOpenEligibilityChecker?: (
     tab?: 'checker' | 'compare',
     preselectIds?: string[],
@@ -141,7 +139,6 @@ export function MessageBubble({
   onQuickReply,
   onToggleSpeak,
   onEscalationSuccess,
-  onSwitchJourneyMode,
   onOpenEligibilityChecker,
   onRequestCallbackFromCounsellor,
   onOpenAdmissionResolver,
@@ -726,32 +723,6 @@ export function MessageBubble({
             )}
           </div>
         )}
-
-        {/* Journey mode switch suggestion chip (only for mismatched free-text questions, never auto-switches) */}
-        {!message.isWelcome &&
-          !message.isStreaming &&
-          !message.isError &&
-          message.isFreeText &&
-          message.detectedJourney &&
-          message.detectedJourney !== 'general' &&
-          message.detectedJourney !== currentJourneyMode && (
-            <div className="mt-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onSwitchJourneyMode(message.detectedJourney as JourneyMode)
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-krmu-navy/25 bg-krmu-gold-soft/60 px-3 py-1.5 text-xs font-medium text-krmu-navy transition-colors hover:border-krmu-gold hover:bg-krmu-gold-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-krmu-gold dark:border-amber-500/35 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50"
-              >
-                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {message.detectedJourney === 'new_student'
-                    ? uiCopy.journey.switchToNewStudentSuggestion
-                    : uiCopy.journey.switchToAdmissionSuggestion}
-                </span>
-              </button>
-            </div>
-          )}
 
         {/* Welcome starter chips (max 3) + single Browse topics dropdown */}
         {message.isWelcome && isLatest && (() => {

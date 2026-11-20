@@ -49,6 +49,9 @@ export interface DailyStatDimensions {
   section?: string;
   stage?: string;
   level?: string;
+  assessmentType?: string;
+  durationSeconds?: number;
+  upgradedFromQuick?: boolean;
   action?: string;
   postType?: string;
   reason?: string;
@@ -78,6 +81,7 @@ export interface DailyStatsTotals {
   assessment_section_reached: number;
   assessment_completed: number;
   assessment_abandoned: number;
+  assessment_upgraded_from_quick: number;
   programmes_recommended: number;
   report_downloaded: number;
   report_shared: number;
@@ -110,7 +114,13 @@ export interface DailyStatsDocument {
   byAssessmentSection: Record<string, number>;
   byAssessmentLevel: Record<string, number>;
   byAssessmentAbandonedStage: Record<string, number>;
+  byAssessmentTypeStarted: Record<string, number>;
+  byAssessmentTypeCompleted: Record<string, number>;
+  byAssessmentTypeAbandonedStage: Record<string, number>;
+  byAssessmentDurationSecondsSum: Record<string, number>;
+  byAssessmentDurationCount: Record<string, number>;
   byRecommendedProgramme: Record<string, number>;
+  byRecommendedProgrammeByType: Record<string, number>;
   byReportAction: Record<string, number>;
   byStudentLoginStage: Record<string, number>;
   byStudentLoginFailure: Record<string, number>;
@@ -140,7 +150,13 @@ export interface DailyCounterDelta {
     byAssessmentSection: Record<string, number>;
     byAssessmentLevel: Record<string, number>;
     byAssessmentAbandonedStage: Record<string, number>;
+    byAssessmentTypeStarted: Record<string, number>;
+    byAssessmentTypeCompleted: Record<string, number>;
+    byAssessmentTypeAbandonedStage: Record<string, number>;
+    byAssessmentDurationSecondsSum: Record<string, number>;
+    byAssessmentDurationCount: Record<string, number>;
     byRecommendedProgramme: Record<string, number>;
+    byRecommendedProgrammeByType: Record<string, number>;
     byReportAction: Record<string, number>;
     byStudentLoginStage: Record<string, number>;
     byStudentLoginFailure: Record<string, number>;
@@ -222,6 +238,11 @@ export function normalizeTopicKey(raw: unknown): string {
   return ALLOWED_UNANSWERED_TOPICS.has(key) ? key : 'general_enquiry';
 }
 
+export function normalizeAssessmentTypeKey(raw: unknown): 'quick' | 'detailed' {
+  const key = sanitizeMetricKey(raw, 'detailed');
+  return key === 'quick' ? 'quick' : 'detailed';
+}
+
 export function sanitizeAnalyticsPayload(
   rawBody: unknown,
 ): { ok: true; event: DailyStatEventName; dimensions: DailyStatDimensions } | { ok: false; error: string } {
@@ -252,6 +273,16 @@ export function sanitizeAnalyticsPayload(
   if (body.section !== undefined) dimensions.section = sanitizeMetricKey(body.section, 'unknown');
   if (body.stage !== undefined) dimensions.stage = sanitizeMetricKey(body.stage, 'unknown');
   if (body.level !== undefined) dimensions.level = sanitizeMetricKey(body.level, 'high_school');
+  if (body.assessmentType !== undefined) {
+    dimensions.assessmentType = normalizeAssessmentTypeKey(body.assessmentType);
+  }
+  if (typeof body.durationSeconds === 'number' && Number.isFinite(body.durationSeconds)) {
+    const clamped = Math.max(0, Math.min(7200, Math.round(body.durationSeconds)));
+    if (clamped > 0) dimensions.durationSeconds = clamped;
+  }
+  if (typeof body.upgradedFromQuick === 'boolean') {
+    dimensions.upgradedFromQuick = body.upgradedFromQuick;
+  }
   if (body.action !== undefined) dimensions.action = sanitizeMetricKey(body.action, 'other');
   if (body.postType !== undefined) dimensions.postType = sanitizeMetricKey(body.postType, 'post');
   if (body.reason !== undefined) dimensions.reason = sanitizeMetricKey(body.reason, 'other');
@@ -284,6 +315,7 @@ export function createEmptyTotals(): DailyStatsTotals {
     assessment_section_reached: 0,
     assessment_completed: 0,
     assessment_abandoned: 0,
+    assessment_upgraded_from_quick: 0,
     programmes_recommended: 0,
     report_downloaded: 0,
     report_shared: 0,
@@ -318,7 +350,13 @@ export function createEmptyDailyStatsDocument(dateKey: string): DailyStatsDocume
     byAssessmentSection: {},
     byAssessmentLevel: {},
     byAssessmentAbandonedStage: {},
+    byAssessmentTypeStarted: {},
+    byAssessmentTypeCompleted: {},
+    byAssessmentTypeAbandonedStage: {},
+    byAssessmentDurationSecondsSum: {},
+    byAssessmentDurationCount: {},
     byRecommendedProgramme: {},
+    byRecommendedProgrammeByType: {},
     byReportAction: {},
     byStudentLoginStage: {},
     byStudentLoginFailure: {},
@@ -424,6 +462,12 @@ export function buildCounterDelta(
       if (dimensions.level) {
         addMapKey('byAssessmentLevel', sanitizeMetricKey(dimensions.level, 'high_school'));
       }
+      if (dimensions.assessmentType) {
+        addMapKey('byAssessmentTypeStarted', normalizeAssessmentTypeKey(dimensions.assessmentType));
+      }
+      if (dimensions.upgradedFromQuick) {
+        addTotal('assessment_upgraded_from_quick');
+      }
       break;
     case 'assessment_section_reached':
       addTotal('assessment_section_reached');
@@ -434,16 +478,42 @@ export function buildCounterDelta(
       if (dimensions.level) {
         addMapKey('byAssessmentLevel', sanitizeMetricKey(dimensions.level, 'high_school'));
       }
+      if (dimensions.assessmentType) {
+        const typeKey = normalizeAssessmentTypeKey(dimensions.assessmentType);
+        addMapKey('byAssessmentTypeCompleted', typeKey);
+        if (
+          typeof dimensions.durationSeconds === 'number' &&
+          Number.isFinite(dimensions.durationSeconds) &&
+          dimensions.durationSeconds > 0
+        ) {
+          const clampedDuration = Math.min(7200, Math.round(dimensions.durationSeconds));
+          addMapKey('byAssessmentDurationSecondsSum', typeKey, clampedDuration);
+          addMapKey('byAssessmentDurationCount', typeKey, 1);
+        }
+      }
       break;
-    case 'assessment_abandoned':
+    case 'assessment_abandoned': {
       addTotal('assessment_abandoned');
-      addMapKey('byAssessmentAbandonedStage', sanitizeMetricKey(dimensions.stage ?? dimensions.section, 'unknown'));
+      const stageKey = sanitizeMetricKey(dimensions.stage ?? dimensions.section, 'unknown');
+      addMapKey('byAssessmentAbandonedStage', stageKey);
+      if (dimensions.assessmentType) {
+        const typeKey = normalizeAssessmentTypeKey(dimensions.assessmentType);
+        addMapKey('byAssessmentTypeAbandonedStage', `${typeKey}__${stageKey}`.slice(0, 64));
+      }
       break;
+    }
     case 'programmes_recommended': {
       addTotal('programmes_recommended');
       const progs = Array.isArray(dimensions.programmes) ? dimensions.programmes.slice(0, 3) : [];
+      const typeKey = dimensions.assessmentType
+        ? normalizeAssessmentTypeKey(dimensions.assessmentType)
+        : null;
       for (const prog of progs) {
-        addMapKey('byRecommendedProgramme', sanitizeMetricKey(prog, 'unknown'));
+        const progKey = sanitizeMetricKey(prog, 'unknown');
+        addMapKey('byRecommendedProgramme', progKey);
+        if (typeKey) {
+          addMapKey('byRecommendedProgrammeByType', `${typeKey}__${progKey}`.slice(0, 64));
+        }
       }
       break;
     }

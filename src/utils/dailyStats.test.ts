@@ -190,3 +190,105 @@ test('sanitizeAnalyticsPayload strips chat text, file content, and PII from even
     cleanup();
   }
 });
+
+test('DailyStatsStore tracks separate Quick and Detailed assessment counts, durations, drop-off stages, upgrades, and recommendations without PII', () => {
+  const { store, cleanup } = createTempStore();
+  try {
+    const dateKey = '2026-11-20';
+
+    const quickStart = sanitizeAnalyticsPayload({
+      event: 'assessment_started',
+      assessmentType: 'quick',
+      level: 'UG',
+    });
+    assert.equal(quickStart.ok, true);
+    if (quickStart.ok) store.record(quickStart.event, quickStart.dimensions, dateKey);
+
+    const quickComplete = sanitizeAnalyticsPayload({
+      event: 'assessment_completed',
+      assessmentType: 'quick',
+      level: 'UG',
+      durationSeconds: 295,
+    });
+    assert.equal(quickComplete.ok, true);
+    if (quickComplete.ok) store.record(quickComplete.event, quickComplete.dimensions, dateKey);
+
+    const quickRecs = sanitizeAnalyticsPayload({
+      event: 'programmes_recommended',
+      assessmentType: 'quick',
+      programmes: ['bba', 'bcom_hons'],
+    });
+    assert.equal(quickRecs.ok, true);
+    if (quickRecs.ok) store.record(quickRecs.event, quickRecs.dimensions, dateKey);
+
+    const detailedStartUpgrade = sanitizeAnalyticsPayload({
+      event: 'assessment_started',
+      assessmentType: 'detailed',
+      level: 'UG',
+      upgradedFromQuick: true,
+    });
+    assert.equal(detailedStartUpgrade.ok, true);
+    if (detailedStartUpgrade.ok) {
+      store.record(detailedStartUpgrade.event, detailedStartUpgrade.dimensions, dateKey);
+    }
+
+    const detailedAbandon = sanitizeAnalyticsPayload({
+      event: 'assessment_abandoned',
+      assessmentType: 'detailed',
+      stage: 'aptitude',
+    });
+    assert.equal(detailedAbandon.ok, true);
+    if (detailedAbandon.ok) {
+      store.record(detailedAbandon.event, detailedAbandon.dimensions, dateKey);
+    }
+
+    const detailedStart2 = sanitizeAnalyticsPayload({
+      event: 'assessment_started',
+      assessmentType: 'detailed',
+      level: 'PG',
+    });
+    if (detailedStart2.ok) store.record(detailedStart2.event, detailedStart2.dimensions, dateKey);
+
+    const detailedComplete = sanitizeAnalyticsPayload({
+      event: 'assessment_completed',
+      assessmentType: 'detailed',
+      level: 'PG',
+      durationSeconds: 1320,
+    });
+    if (detailedComplete.ok) {
+      store.record(detailedComplete.event, detailedComplete.dimensions, dateKey);
+    }
+
+    const detailedRecs = sanitizeAnalyticsPayload({
+      event: 'programmes_recommended',
+      assessmentType: 'detailed',
+      programmes: ['mba', 'mca'],
+    });
+    if (detailedRecs.ok) store.record(detailedRecs.event, detailedRecs.dimensions, dateKey);
+
+    const doc = store.getDate(dateKey);
+    assert.equal(doc.totals.assessment_started, 3);
+    assert.equal(doc.totals.assessment_completed, 2);
+    assert.equal(doc.totals.assessment_abandoned, 1);
+    assert.equal(doc.totals.assessment_upgraded_from_quick, 1);
+
+    assert.equal(doc.byAssessmentTypeStarted.quick, 1);
+    assert.equal(doc.byAssessmentTypeStarted.detailed, 2);
+    assert.equal(doc.byAssessmentTypeCompleted.quick, 1);
+    assert.equal(doc.byAssessmentTypeCompleted.detailed, 1);
+
+    assert.equal(doc.byAssessmentDurationSecondsSum.quick, 295);
+    assert.equal(doc.byAssessmentDurationCount.quick, 1);
+    assert.equal(doc.byAssessmentDurationSecondsSum.detailed, 1320);
+    assert.equal(doc.byAssessmentDurationCount.detailed, 1);
+
+    assert.equal(doc.byAssessmentTypeAbandonedStage.detailed__aptitude, 1);
+    assert.equal(doc.byRecommendedProgrammeByType.quick__bba, 1);
+    assert.equal(doc.byRecommendedProgrammeByType.quick__bcom_hons, 1);
+    assert.equal(doc.byRecommendedProgrammeByType.detailed__mba, 1);
+    assert.equal(doc.byRecommendedProgrammeByType.detailed__mca, 1);
+  } finally {
+    cleanup();
+  }
+});
+

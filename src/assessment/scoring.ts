@@ -3,6 +3,11 @@ import {
   type EligibilityCheckerInput,
   type EligibilityOutcome,
 } from '../utils/eligibilityEngine';
+import type {
+  AssessmentStatusLabel,
+  AssessmentType,
+  FitLevel,
+} from '../types/platform';
 import {
   APTITUDE_QUESTIONS,
   ASSESSMENT_GUIDANCE_DISCLAIMER,
@@ -10,6 +15,7 @@ import {
   ASSESSMENT_TITLE,
   INTEREST_FORCED_CHOICE_QUESTIONS,
   PREFERENCE_QUESTIONS,
+  QUICK_INDICATIVE_LABEL,
   SJT_QUESTIONS,
   type AptitudeArea,
   type InterestDimension,
@@ -40,6 +46,7 @@ export interface AssessmentAttemptScope {
 
 export interface AssessmentSubmissionInput {
   attemptId?: string;
+  assessmentType?: AssessmentType;
   level: 'UG' | 'PG';
   eligibilityInput?: EligibilityCheckerInput;
   careerGoal?: CareerGoalFocus;
@@ -84,12 +91,12 @@ export interface PreferenceProfileSummary {
 }
 
 export interface RecommendationBreakdown {
-  aptitudeFitPercent: number;
-  aptitudeWeightedContribution: number;
-  interestFitPercent: number;
-  interestWeightedContribution: number;
-  goalPreferenceFitPercent: number;
-  goalPreferenceWeightedContribution: number;
+  aptitudeFitPercent?: number;
+  aptitudeWeightedContribution?: number;
+  interestFitPercent?: number;
+  interestWeightedContribution?: number;
+  goalPreferenceFitPercent?: number;
+  goalPreferenceWeightedContribution?: number;
   aptitudeAreaAlignment: Array<{
     area: AptitudeArea;
     areaLabel: string;
@@ -123,7 +130,9 @@ export interface AssessedProgrammeMatch {
   familyLabel: string;
   draft: true;
   reviewedBy: 'pending counsellor review';
-  matchPercentage: number;
+  fitLevel: FitLevel;
+  oneLineReason: string;
+  matchPercentage?: number;
   eligibilityStatus: EligibilityOutcome;
   eligibilityReasons: string[];
   breakdown: RecommendationBreakdown;
@@ -133,6 +142,10 @@ export interface CareerFitAssessmentResult {
   title: typeof ASSESSMENT_TITLE;
   parts: typeof ASSESSMENT_PARTS;
   disclaimer: typeof ASSESSMENT_GUIDANCE_DISCLAIMER;
+  assessmentType: AssessmentType;
+  isIndicative: boolean;
+  statusLabel: AssessmentStatusLabel;
+  indicativeLabel?: string;
   level: 'UG' | 'PG';
   aptitudeByArea: AptitudeAreaScore[];
   workStyleIndicators: WorkStyleIndicator[];
@@ -142,6 +155,27 @@ export interface CareerFitAssessmentResult {
   topRecommendations: AssessedProgrammeMatch[];
   flaggedIneligibleProgrammes: AssessedProgrammeMatch[];
   moreInformationRequiredProgrammes: AssessedProgrammeMatch[];
+}
+
+export function computeFitLevel(matchPercentage: number): FitLevel {
+  if (matchPercentage >= 70) return 'Strong fit';
+  if (matchPercentage >= 50) return 'Good fit';
+  return 'Possible fit';
+}
+
+export function pickPrimaryAssessmentResult<
+  T extends { assessmentType?: AssessmentType; createdAtIso?: string },
+>(items: readonly T[]): T | null {
+  if (!items || items.length === 0) return null;
+  const sorted = [...items].sort((a, b) => {
+    const ta = a.createdAtIso ? Date.parse(a.createdAtIso) : 0;
+    const tb = b.createdAtIso ? Date.parse(b.createdAtIso) : 0;
+    return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+  });
+  const latestDetailed = sorted.find(
+    (item) => (item.assessmentType ?? 'detailed') === 'detailed',
+  );
+  return latestDetailed ?? sorted[0] ?? null;
 }
 
 const APTITUDE_AREA_LABELS: Record<AptitudeArea, string> = {
@@ -229,6 +263,7 @@ export function computeAptitudeByArea(
 export function computeWorkStyleIndicators(
   sjtAnswers: Record<string, OptionLetter | undefined>,
   attemptSjtIds?: readonly string[],
+  includePercent = true,
 ): WorkStyleIndicator[] {
   const counts: Record<WorkStyleTrait, number> = {
     teamwork: 0,
@@ -264,7 +299,7 @@ export function computeWorkStyleIndicators(
       level,
       count,
       totalItems,
-      percent,
+      ...(includePercent ? { percent } : {}),
       description,
     };
   });
@@ -481,6 +516,10 @@ export function scoreCareerFitAssessment(
   answerKey: AptitudeAnswerLookup,
   attemptScope?: AssessmentAttemptScope,
 ): CareerFitAssessmentResult {
+  const assessmentType: AssessmentType =
+    submission.assessmentType === 'quick' ? 'quick' : 'detailed';
+  const isQuick = assessmentType === 'quick';
+
   const aptitudeByArea = computeAptitudeByArea(
     submission.aptitudeAnswers,
     answerKey,
@@ -489,6 +528,7 @@ export function scoreCareerFitAssessment(
   const workStyleIndicators = computeWorkStyleIndicators(
     submission.sjtAnswers,
     attemptScope?.sjtQuestionIds,
+    !isQuick,
   );
   const { interestProfile, topInterestDimensions, preferenceProfile } =
     computeInterestProfile(
@@ -513,7 +553,12 @@ export function scoreCareerFitAssessment(
     matchesSelectedLevel(p.degreeLevel, level),
   );
 
-  const evaluatedMatches: AssessedProgrammeMatch[] = candidateProfiles.map((profile) => {
+  interface InternalScoredCandidate {
+    scoreForSort: number;
+    match: AssessedProgrammeMatch;
+  }
+
+  const evaluatedCandidates: InternalScoredCandidate[] = candidateProfiles.map((profile) => {
     // 1. Aptitude Fit (50% weight)
     let aptitudeWeightedSum = 0;
     for (const area of APTITUDE_AREAS) {
@@ -544,7 +589,7 @@ export function scoreCareerFitAssessment(
     const goalPreferenceFitPercent = goalPref.percent;
     const goalPreferenceWeightedContribution = roundOneDecimal(goalPreferenceFitPercent * 0.2);
 
-    const matchPercentage = Math.max(
+    const internalMatchPercentage = Math.max(
       0,
       Math.min(
         100,
@@ -555,6 +600,7 @@ export function scoreCareerFitAssessment(
         ),
       ),
     );
+    const fitLevel = computeFitLevel(internalMatchPercentage);
 
     // 4. Existing Eligibility Checker Integration
     const eligibilityRes = evaluateProgrammeEligibility(profile.eligibilityRuleId, eligInput);
@@ -572,39 +618,63 @@ export function scoreCareerFitAssessment(
       (d) => profile.interestWeights[d] >= 2 && (interestMap.get(d) ?? 0) >= 40,
     );
 
-    const contributingFactors: string[] = [
-      `Aptitude Fit ${aptitudeFitPercent}% (50% weight = ${aptitudeWeightedContribution}/50 pts): top programme weights in ${topWeightedProgAreas
-        .map((a) => `${APTITUDE_AREA_LABELS[a]} (${profile.aptitudeWeights[a]}%)`)
-        .join(' & ')}; your strongest areas: ${strongestUserAptitudes
-        .map((a) => `${a.label} ${a.percent}%`)
-        .join(', ')}.`,
-      `Interest Fit ${interestFitPercent}% (30% weight = ${interestWeightedContribution}/30 pts): ${
-        matchedInterestDims.length > 0
-          ? `aligned on ${matchedInterestDims.map((d) => `${d} (${interestMap.get(d)}%)`).join(' & ')}`
-          : `measured against ${INTEREST_DIMENSIONS.filter((d) => profile.interestWeights[d] > 0).join(', ')} programme priorities`
-      }.`,
-      `Goal & Preference Fit ${goalPreferenceFitPercent}% (20% weight = ${goalPreferenceWeightedContribution}/20 pts): ${goalPref.creativeNote} ${goalPref.leadershipNote}`.trim(),
-      `Eligibility Check: ${eligibilityRes.outcome}.`,
-    ];
+    const interestClause =
+      matchedInterestDims.length > 0
+        ? `${matchedInterestDims.join(' & ')} interests`
+        : `${INTEREST_DIMENSIONS.filter((d) => profile.interestWeights[d] > 0).slice(0, 2).join(' & ')} priorities`;
+
+    const oneLineReason =
+      eligibilityRes.outcome === 'Not eligible under the published criteria'
+        ? `Not eligible under published criteria: ${eligibilityRes.reasons[0] || 'prerequisite criteria not met'}`
+        : `${fitLevel}: aligns with your ${strongestUserAptitudes.map((a) => a.label).join(' & ')} responses and ${interestClause}.`;
+
+    const contributingFactors: string[] = isQuick
+      ? [
+          `Aptitude focus: emphasises ${topWeightedProgAreas.map((a) => APTITUDE_AREA_LABELS[a]).join(' & ')}; aligns with your ${strongestUserAptitudes.map((a) => a.label).join(' & ')} answers.`,
+          `Interest alignment: corresponds with ${interestClause}.`,
+          `Indicative fit level: ${fitLevel} (${eligibilityRes.outcome}).`,
+        ]
+      : [
+          `Aptitude Fit ${aptitudeFitPercent}% (50% weight = ${aptitudeWeightedContribution}/50 pts): top programme weights in ${topWeightedProgAreas
+            .map((a) => `${APTITUDE_AREA_LABELS[a]} (${profile.aptitudeWeights[a]}%)`)
+            .join(' & ')}; your strongest areas: ${strongestUserAptitudes
+            .map((a) => `${a.label} ${a.percent}%`)
+            .join(', ')}.`,
+          `Interest Fit ${interestFitPercent}% (30% weight = ${interestWeightedContribution}/30 pts): ${
+            matchedInterestDims.length > 0
+              ? `aligned on ${matchedInterestDims.map((d) => `${d} (${interestMap.get(d)}%)`).join(' & ')}`
+              : `measured against ${INTEREST_DIMENSIONS.filter((d) => profile.interestWeights[d] > 0).join(', ')} programme priorities`
+          }.`,
+          `Goal & Preference Fit ${goalPreferenceFitPercent}% (20% weight = ${goalPreferenceWeightedContribution}/20 pts): ${goalPref.creativeNote} ${goalPref.leadershipNote}`.trim(),
+          `Eligibility Check: ${eligibilityRes.outcome}.`,
+        ];
 
     const breakdown: RecommendationBreakdown = {
-      aptitudeFitPercent,
-      aptitudeWeightedContribution,
-      interestFitPercent,
-      interestWeightedContribution,
-      goalPreferenceFitPercent,
-      goalPreferenceWeightedContribution,
-      aptitudeAreaAlignment: APTITUDE_AREAS.map((area) => ({
-        area,
-        areaLabel: APTITUDE_AREA_LABELS[area],
-        userPercent: aptitudeMap.get(area) ?? 0,
-        programmeWeight: profile.aptitudeWeights[area],
-      })),
-      interestAlignment: INTEREST_DIMENSIONS.map((dim) => ({
-        dimension: dim,
-        userPercent: interestMap.get(dim) ?? 0,
-        programmeWeight: profile.interestWeights[dim],
-      })),
+      ...(isQuick
+        ? {}
+        : {
+            aptitudeFitPercent,
+            aptitudeWeightedContribution,
+            interestFitPercent,
+            interestWeightedContribution,
+            goalPreferenceFitPercent,
+            goalPreferenceWeightedContribution,
+          }),
+      aptitudeAreaAlignment: isQuick
+        ? []
+        : APTITUDE_AREAS.map((area) => ({
+            area,
+            areaLabel: APTITUDE_AREA_LABELS[area],
+            userPercent: aptitudeMap.get(area) ?? 0,
+            programmeWeight: profile.aptitudeWeights[area],
+          })),
+      interestAlignment: isQuick
+        ? []
+        : INTEREST_DIMENSIONS.map((dim) => ({
+            dimension: dim,
+            userPercent: interestMap.get(dim) ?? 0,
+            programmeWeight: profile.interestWeights[dim],
+          })),
       preferenceAlignment: {
         creativeNote: goalPref.creativeNote,
         leadershipNote: goalPref.leadershipNote,
@@ -616,7 +686,7 @@ export function scoreCareerFitAssessment(
       contributingFactors,
     };
 
-    return {
+    const match: AssessedProgrammeMatch = {
       programmeId: profile.programmeId,
       programmeName: profile.programmeName,
       school: profile.school,
@@ -627,14 +697,21 @@ export function scoreCareerFitAssessment(
       familyLabel: profile.familyLabel,
       draft: true,
       reviewedBy: 'pending counsellor review',
-      matchPercentage,
+      fitLevel,
+      oneLineReason,
+      ...(isQuick ? {} : { matchPercentage: internalMatchPercentage }),
       eligibilityStatus: eligibilityRes.outcome,
       eligibilityReasons: eligibilityRes.reasons,
       breakdown,
     };
+
+    return {
+      scoreForSort: internalMatchPercentage,
+      match,
+    };
   });
 
-  // Sort deterministically: matchPercentage desc, then published-rule eligibility priority, then name
+  // Sort deterministically: internal match score desc, then published-rule eligibility priority, then name
   const eligibilitySortRank = (outcome: EligibilityOutcome): number => {
     switch (outcome) {
       case 'Eligible':
@@ -648,20 +725,27 @@ export function scoreCareerFitAssessment(
     }
   };
 
-  const sortedAll = [...evaluatedMatches].sort(
+  const sortedAll = [...evaluatedCandidates].sort(
     (a, b) =>
-      b.matchPercentage - a.matchPercentage ||
-      eligibilitySortRank(b.eligibilityStatus) - eligibilitySortRank(a.eligibilityStatus) ||
-      a.programmeName.localeCompare(b.programmeName),
+      b.scoreForSort - a.scoreForSort ||
+      eligibilitySortRank(b.match.eligibilityStatus) -
+        eligibilitySortRank(a.match.eligibilityStatus) ||
+      a.match.programmeName.localeCompare(b.match.programmeName),
   );
 
-  const flaggedIneligibleProgrammes = sortedAll.filter(
-    (m) => m.eligibilityStatus === 'Not eligible under the published criteria',
-  );
+  const flaggedIneligibleProgrammes = sortedAll
+    .filter(
+      (entry) =>
+        entry.match.eligibilityStatus === 'Not eligible under the published criteria',
+    )
+    .map((entry) => entry.match);
 
-  const eligibleCandidates = sortedAll.filter(
-    (m) => m.eligibilityStatus !== 'Not eligible under the published criteria',
-  );
+  const eligibleCandidates = sortedAll
+    .filter(
+      (entry) =>
+        entry.match.eligibilityStatus !== 'Not eligible under the published criteria',
+    )
+    .map((entry) => entry.match);
 
   const topRecommendations = eligibleCandidates.slice(0, 3);
   const moreInformationRequiredProgrammes = eligibleCandidates.filter(
@@ -672,10 +756,14 @@ export function scoreCareerFitAssessment(
     title: ASSESSMENT_TITLE,
     parts: ASSESSMENT_PARTS,
     disclaimer: ASSESSMENT_GUIDANCE_DISCLAIMER,
+    assessmentType,
+    isIndicative: isQuick,
+    statusLabel: isQuick ? 'Indicative' : 'Detailed',
+    ...(isQuick ? { indicativeLabel: QUICK_INDICATIVE_LABEL } : {}),
     level,
-    aptitudeByArea,
+    aptitudeByArea: isQuick ? [] : aptitudeByArea,
     workStyleIndicators,
-    interestProfile,
+    interestProfile: isQuick ? [] : interestProfile,
     topInterestDimensions,
     preferenceProfile,
     topRecommendations,

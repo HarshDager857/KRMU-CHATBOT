@@ -99,6 +99,14 @@
           "type": "string",
           "maxLength": 80
         },
+        "assessmentType": {
+          "type": "string",
+          "enum": ["quick", "detailed"]
+        },
+        "assessmentStatus": {
+          "type": "string",
+          "enum": ["Indicative", "Detailed"]
+        },
         "status": {
           "type": "string",
           "enum": ["Pending", "Contacted", "Resolved"]
@@ -207,6 +215,17 @@
           "type": "string",
           "enum": ["UG", "PG"]
         },
+        "assessmentType": {
+          "type": "string",
+          "enum": ["quick", "detailed"]
+        },
+        "isIndicative": {
+          "type": "boolean"
+        },
+        "statusLabel": {
+          "type": "string",
+          "enum": ["Indicative", "Detailed"]
+        },
         "interestTrack": {
           "type": "string",
           "minLength": 1,
@@ -223,6 +242,24 @@
         },
         "topMatchPercentages": {
           "type": "array"
+        },
+        "fitLevels": {
+          "type": "array"
+        },
+        "oneLineReasons": {
+          "type": "array"
+        },
+        "eligibilityStatuses": {
+          "type": "array"
+        },
+        "feeDisplays": {
+          "type": "array"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "upgradedFromQuick": {
+          "type": "boolean"
         },
         "aptitudeSummary": {
           "type": "array"
@@ -265,6 +302,7 @@
           "type": "string",
           "enum": ["consent_basics", "academic", "aptitude", "work_style", "interests", "future_plan"]
         },
+        "assessmentType": { "type": "string", "enum": ["quick", "detailed"] },
         "firstName": { "type": "string", "maxLength": 80 },
         "ageGroup": { "type": "string", "enum": ["18_or_older", "under_18_with_guardian"] },
         "storageConsent": { "type": "boolean" },
@@ -279,6 +317,10 @@
         "interestAnswers": { "type": "object" },
         "preferenceAnswers": { "type": "object" },
         "futurePlan": { "type": "object" },
+        "startedAtMs": { "type": "number" },
+        "upgradedFromAttemptId": { "type": "string", "maxLength": 80 },
+        "carriedQuestionIds": { "type": "array" },
+        "carriedAnsweredCount": { "type": "number" },
         "updatedAtIso": { "type": "string", "maxLength": 40 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -293,6 +335,9 @@
         "ownerUserId": { "type": "string", "maxLength": 128 },
         "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "level": { "type": "string", "enum": ["UG", "PG"] },
+        "assessmentType": { "type": "string", "enum": ["quick", "detailed"] },
+        "statusLabel": { "type": "string", "enum": ["Indicative", "Detailed"] },
+        "indicativeNote": { "type": "string", "maxLength": 160 },
         "aptitudeByArea": { "type": "array" },
         "interestProfile": { "type": "array" },
         "workStyleIndicators": { "type": "array" },
@@ -379,6 +424,10 @@
         "label": {
           "type": "string",
           "maxLength": 80
+        },
+        "assessmentType": {
+          "type": "string",
+          "enum": ["quick", "detailed"]
         },
         "createdAt": {
           "type": "string",
@@ -905,7 +954,13 @@
         "byAssessmentSection": { "type": "object" },
         "byAssessmentLevel": { "type": "object" },
         "byAssessmentAbandonedStage": { "type": "object" },
+        "byAssessmentTypeStarted": { "type": "object" },
+        "byAssessmentTypeCompleted": { "type": "object" },
+        "byAssessmentTypeAbandonedStage": { "type": "object" },
+        "byAssessmentDurationSecondsSum": { "type": "object" },
+        "byAssessmentDurationCount": { "type": "object" },
         "byRecommendedProgramme": { "type": "object" },
+        "byRecommendedProgrammeByType": { "type": "object" },
         "byReportAction": { "type": "object" },
         "byStudentLoginStage": { "type": "object" },
         "byStudentLoginFailure": { "type": "object" },
